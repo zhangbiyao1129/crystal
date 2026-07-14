@@ -72,8 +72,8 @@ tasks:
     depends_on: [T05]
     status: planned
     plan_section: "任务 T06：Outbox、通知、图片与管理操作"
-    required_evidence: [outbox_atomicity, worker_retry, admin_audit]
-    evidence_from_units: {outbox_atomicity: U022, worker_retry: U023, admin_audit: U024}
+    required_evidence: [outbox_atomicity, storage_push, worker_retry, notification_delivery, admin_audit, role_management, order_state_transition]
+    evidence_from_units: {outbox_atomicity: U022, storage_push: U022A, worker_retry: U023, notification_delivery: U023, admin_audit: U024, role_management: U024, order_state_transition: U024}
   - id: T07
     title: Mobile and Web integration
     depends_on: [T00, T06]

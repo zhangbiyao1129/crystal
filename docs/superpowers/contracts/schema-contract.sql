@@ -86,6 +86,19 @@ CREATE TABLE payment_attempts (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KE
 CREATE TABLE webhook_events (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, provider text NOT NULL CHECK(provider = 'stripe'), provider_event_id text NOT NULL, payload jsonb NOT NULL, received_at timestamptz NOT NULL DEFAULT now(), processed_at timestamptz, UNIQUE(provider, provider_event_id));
 CREATE TABLE shipments (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, order_id bigint NOT NULL UNIQUE REFERENCES orders(id) ON DELETE RESTRICT, carrier text NOT NULL, tracking_number text NOT NULL, shipped_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE refunds (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, public_id uuid NOT NULL UNIQUE, order_id bigint NOT NULL REFERENCES orders(id) ON DELETE RESTRICT, amount_cents bigint NOT NULL CHECK(amount_cents > 0), restore_inventory boolean NOT NULL, reason text NOT NULL, stripe_refund_id text UNIQUE, status text NOT NULL CHECK(status IN ('pending','succeeded','failed')), created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE uploaded_files (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, public_id uuid NOT NULL UNIQUE,
+  user_id bigint NOT NULL REFERENCES users(id) ON DELETE RESTRICT, object_key text NOT NULL UNIQUE,
+  content_type text NOT NULL CHECK(content_type IN ('image/jpeg','image/png','image/webp')),
+  content_length bigint NOT NULL CHECK(content_length BETWEEN 1 AND 10485760),
+  sha256 char(64) NOT NULL, status text NOT NULL CHECK(status IN ('pending','uploaded','rejected')) DEFAULT 'pending',
+  expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE device_push_tokens (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token text NOT NULL UNIQUE, platform text NOT NULL CHECK(platform IN ('ios','android')),
+  enabled boolean NOT NULL DEFAULT true, last_seen_at timestamptz NOT NULL DEFAULT now(), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE outbox_jobs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, topic text NOT NULL, payload jsonb NOT NULL, status outbox_status NOT NULL DEFAULT 'pending', attempts integer NOT NULL DEFAULT 0 CHECK(attempts >= 0), available_at timestamptz NOT NULL DEFAULT now(), lease_until timestamptz, created_at timestamptz NOT NULL DEFAULT now(), completed_at timestamptz);
 CREATE TABLE audit_logs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, actor_user_id bigint REFERENCES users(id) ON DELETE SET NULL, action text NOT NULL, target_type text NOT NULL, target_public_id uuid, before jsonb, after jsonb, created_at timestamptz NOT NULL DEFAULT now());
 
@@ -99,3 +112,4 @@ CREATE TRIGGER carts_set_updated_at BEFORE UPDATE ON carts FOR EACH ROW EXECUTE 
 CREATE TRIGGER shipping_addresses_set_updated_at BEFORE UPDATE ON shipping_addresses FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER orders_set_updated_at BEFORE UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER payment_attempts_set_updated_at BEFORE UPDATE ON payment_attempts FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER device_push_tokens_set_updated_at BEFORE UPDATE ON device_push_tokens FOR EACH ROW EXECUTE FUNCTION set_updated_at();

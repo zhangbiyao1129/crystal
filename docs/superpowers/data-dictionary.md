@@ -22,12 +22,14 @@
 | webhook_events | `provider=stripe`、`provider_event_id unique`、`received_at`、`processed_at` | Webhook 幂等 |
 | shipments | `order_id fk`、`carrier`、`tracking_number`、`shipped_at` | 人工履约录入 |
 | refunds | `order_id fk`、`amount_cents`、`restore_inventory boolean`、`reason` | 退款与库存回补决定 |
+| uploaded_files | `user_id fk`、`object_key unique`、`content_type`、`content_length <= 10MiB`、`sha256`、`expires_at` | R2 私有上传槽位与归属 |
+| device_push_tokens | `user_id fk`、`token unique`、`platform ios/android`、`enabled` | Expo Push 设备登记与失效禁用 |
 | outbox_jobs | `topic`、`payload jsonb`、`status pending/leased/complete/dead`、`attempts`、`available_at` | 事务外通知 |
 | audit_logs | `actor_user_id`、`action`、`target_type`、`target_public_id`、`before jsonb`、`after jsonb` | 管理操作审计 |
 
 ## 状态转移
 
-`pending_payment → paid → in_production → shipped → delivered`；`pending_payment → cancelled`；`paid|in_production|shipped|delivered → refunded`。只有 Stripe 已验证的成功事件可以进入 `paid`；operator/admin 可进入制作、发货、完成；admin 才可退款。每次转移必须写入 audit_logs 和 outbox_jobs。
+`pending_payment → paid → in_production → shipped → delivered`；`pending_payment → cancelled`；`paid|in_production|shipped|delivered → refunded`。只有 Stripe 已验证的成功事件可以进入 `paid`；operator/admin 只能将 `paid → in_production` 或 `shipped → delivered`，创建 shipment 的事务是唯一可将 `in_production → shipped` 的入口；admin 才可退款。每次转移必须写入 audit_logs 和 outbox_jobs。
 
 ## 并发规则
 

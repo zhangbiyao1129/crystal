@@ -7,3 +7,5 @@
 Stripe webhook 的处理顺序是：验证签名和 300 秒时间戳容差；插入 `(stripe, event_id)`，唯一冲突即 HTTP 200 且不执行任何业务写入；随后锁定 payment attempt、order 与全部 reservation。`payment_intent.succeeded` 只在订单仍为 pending_payment 时执行：对 finite reservation 执行 `on_hand = on_hand - quantity`、`reserved = reserved - quantity`、reservation=consumed，随后 payment=succeeded、order=paid，并写 audit/outbox。失败或取消事件只在 pending_payment 时释放有限库存 reservation 且将订单 cancelled。对已 paid 订单收到失败/取消/重复事件必须无副作用并记录审计原因。退款仅在 Stripe refund succeeded 后改变订单为 refunded；退款事务锁定 order 与所有 succeeded refunds，要求 `sum(succeeded.amount_cents)+requested <= orders.total_cents`。若 restore_inventory=true，仅按 finite order_items 聚合增加 on_hand，且每个 Stripe refund event 只能补一次。
 
 必测竞态：两笔订单争抢最后 1 颗库存（一成一败）；同一幂等键的相同/不同请求；成功、失败、取消、重复成功、失败晚到；过期任务与成功 webhook 并发；退款重复 webhook。每个用例断言 `on_hand`、`reserved`、reservation、order、payment 和 outbox 的最终值。
+
+运营订单状态接口只允许：operator/admin 将 paid 变为 in_production，operator/admin 将 shipped 变为 delivered；in_production 变为 shipped 只能由创建 shipment 成功的事务执行。任何其他目标状态或角色均返回 INVALID_STATE/FORBIDDEN，每次成功或拒绝的管理尝试都写 audit_logs；同一 Idempotency-Key 重放首个响应。

@@ -84,8 +84,9 @@ API 是唯一写入业务数据的入口。Worker 不接收公网请求；只读
 | 购物袋 | `GET/PUT /v1/cart` |
 | 支付与订单 | `POST /v1/checkout/payment-intent`、`GET /v1/orders`、`GET /v1/orders/{id}` |
 | 地址与履约 | `PUT /v1/checkout/shipping-address`、`POST /v1/checkout/quote`、`POST /v1/admin/orders/{id}/shipments` |
+| 文件与通知 | `POST /v1/uploads/presign`、`POST /v1/devices/push-tokens` |
 | Webhook | `POST /v1/webhooks/stripe` |
-| 管理 | `/v1/admin/stones`、`/v1/admin/orders`、`/v1/admin/refunds` |
+| 管理 | `/v1/admin/stones`、`/v1/admin/orders/{id}/status`、`/v1/admin/users`、`/v1/admin/audit-logs`、`/v1/admin/refunds` |
 
 每个错误统一返回 `code`、`message`、`request_id`；列表接口使用不透明 cursor；所有写请求接受 `Idempotency-Key`。
 
