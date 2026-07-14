@@ -70,8 +70,11 @@ units.each do |unit|
   status = unit.fetch("status")
   if baseline_units
     old = baseline_units.find { |prior| prior.fetch("id") == id }
-    raise "#{id} is missing from baseline execution units" unless old
-    raise "illegal unit status transition #{old.fetch("status")} -> #{status} for #{id}" unless allowed_transitions.fetch(old.fetch("status")).include?(status)
+    if old
+      raise "illegal unit status transition #{old.fetch("status")} -> #{status} for #{id}" unless allowed_transitions.fetch(old.fetch("status")).include?(status)
+    else
+      raise "#{id} is newly added but not planned" unless status == "planned"
+    end
   end
   raise "invalid unit status for #{id}" unless allowed.include?(status)
   %w[phase red implement green].each { |field| raise "#{id} missing #{field}" if unit[field].to_s.strip.empty? }

@@ -11,6 +11,8 @@
 | sqlc | 1.27.0 | `sqlc version` | SQL 查询代码生成 |
 | goose | 3.24.1 | `goose -version` | 数据库迁移 |
 | Expo SDK | 52 | `cd apps/mobile && npx expo --version` | iOS/Android 客户端 |
+| Clerk Expo | `@clerk/clerk-expo`（由 Expo SDK 52 resolver 首次解析后锁为精确版本） | `cd apps/mobile && npm ls @clerk/clerk-expo --depth=0` | 原生身份 |
+| Stripe React Native | `@stripe/stripe-react-native`（由 Expo SDK 52 resolver 首次解析后锁为精确版本） | `cd apps/mobile && npm ls @stripe/stripe-react-native --depth=0` | PaymentSheet |
 | OpenAPI Generator CLI | `openapitools/openapi-generator-cli:v7.12.0` | `docker run --rm openapitools/openapi-generator-cli:v7.12.0 version` | TypeScript client |
 | Prism CLI | `@stoplight/prism-cli@5.12.0` | `npm exec --yes --package=@stoplight/prism-cli@5.12.0 prism -- --version` | OpenAPI 契约回放 |
 | Go 构建镜像 | `golang:1.24.0-alpine3.21` | `docker image inspect` | API 与 Worker 编译 |
@@ -29,3 +31,5 @@ cd ../apps/mobile && npm ci
 ```
 
 所有公开 ID 由 Go 应用使用 `github.com/google/uuid@v1.6.0` 的 UUIDv7 API 生成；数据库不生成 UUID。根目录与 `apps/mobile/` 各自只使用提交的 `package-lock.json`；发现 `pnpm-lock.yaml` 时，T00 必须先移除它并在证据中记录，禁止混用包管理器。Expo 初始化必须使用与 SDK 52 对应的模板版本，并立即执行 `npx expo install --fix`；不得先使用浮动最新版模板再手改 `expo`。任一版本不匹配时，执行者将当前任务设为 `blocked_external`，不得以“本机可运行的其他版本”替代。Compose 中的镜像 tag 必须与本文件一致；首次拉取的 digest 写入 T01/T08 evidence，并锁定到生产 Compose。
+
+Clerk 包固定为 `@clerk/clerk-expo`，其 Expo 依赖固定为 `expo-secure-store` 与 `expo-web-browser`；支付包固定为 `@stripe/stripe-react-native`。首次只能用 `npx expo install --npm <固定包名>` 让 SDK 52 解析兼容版本；随后 `pin-mobile-dependencies.mjs` 必须从 package-lock 读取实际 resolved version，写回 package.json 的无范围版本，并重建 package-lock。之后所有 AI 只能运行 `npm ci`，不得再次解析或升级这些依赖。U025/U026 evidence 必须记录四个精确版本和 package-lock SHA-256。

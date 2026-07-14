@@ -79,11 +79,11 @@ API 是唯一写入业务数据的入口。Worker 不接收公网请求；只读
 | API 组 | 示例 |
 |---|---|
 | 身份 | `GET /v1/me` |
-| 商品 | `GET /v1/stones`、`GET /v1/products` |
+| 商品 | `GET /v1/stones` |
 | 设计 | `POST /v1/designs`、`POST /v1/designs/{id}/quotes` |
 | 购物袋 | `GET/PUT /v1/cart` |
-| 支付与订单 | `POST /v1/checkout/payment-intent`、`GET /v1/orders/{id}` |
-| 地址与履约 | `PUT /v1/checkout/shipping-address`、`GET /v1/checkout/quote`、`POST /v1/admin/orders/{id}/shipments` |
+| 支付与订单 | `POST /v1/checkout/payment-intent`、`GET /v1/orders`、`GET /v1/orders/{id}` |
+| 地址与履约 | `PUT /v1/checkout/shipping-address`、`POST /v1/checkout/quote`、`POST /v1/admin/orders/{id}/shipments` |
 | Webhook | `POST /v1/webhooks/stripe` |
 | 管理 | `/v1/admin/stones`、`/v1/admin/orders`、`/v1/admin/refunds` |
 

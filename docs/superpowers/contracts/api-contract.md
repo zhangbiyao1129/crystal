@@ -10,8 +10,9 @@
 | POST `/designs/{id}/quotes` | `{shipping_address_id}` | `Quote` | OUT_OF_STOCK, ADDRESS_REQUIRED |
 | GET/PUT `/cart` | PUT `{quote_id}` | `Cart` | QUOTE_EXPIRED |
 | PUT `/checkout/shipping-address` | US address fields | `ShippingAddress` | INVALID_ADDRESS |
-| GET `/checkout/quote?cart_id=` | 无 | `Quote` | CART_EMPTY |
+| POST `/checkout/quote` | header `Idempotency-Key`，`{cart_id,shipping_address_id}` | `Quote` | CART_EMPTY, ADDRESS_REQUIRED |
 | POST `/checkout/payment-intent` | header `Idempotency-Key`, `{cart_id}` | `{order_id,client_secret}` | IDEMPOTENCY_CONFLICT, OUT_OF_STOCK |
+| GET `/orders` | `cursor?` | `{items:[Order],next_cursor?}` | UNAUTHENTICATED |
 | GET `/orders/{id}` | 无 | `Order` | FORBIDDEN, NOT_FOUND |
 | POST `/webhooks/stripe` | raw signed body | `{received:true}` | INVALID_SIGNATURE |
 | POST `/admin/orders/{id}/shipments` | `{carrier,tracking_number}` | `Shipment` | FORBIDDEN, INVALID_STATE |

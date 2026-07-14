@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Expo | `(auth)/sign-in` | Apple、Google、邮箱验证码入口；provider 不可用显示“暂不可用” | 真机登录后 `/me` 返回用户且回跳原路由 |
 | Expo/Web | 设计器 | 1–3 种商品、珠径、手围、每种 bead_count、报价按钮 | 停用商品不可选；非法数量不发请求；报价金额只读 |
-| Expo/Web | 购物袋/地址 | quote、地址表单、税、运费、总额、过期状态 | 地址保存后刷新 checkout quote；过期 quote 不可付款 |
+| Expo/Web | 购物袋/地址 | quote、地址表单、税、运费、总额、过期状态 | 先保存地址，再以 cart_id 与 shipping_address_id 调用 POST /checkout/quote 重算并替换购物袋中的 checkout quote；过期 quote 不可付款 |
 | Expo | PaymentSheet | 订单总额、Stripe PaymentSheet、付款中禁用重复提交 | 同一点击流程复用 idempotency key；失败不创建 paid 订单 |
 | Expo/Web | 订单详情 | 状态、成交金额、地址（仅本人）、承运商/追踪号 | 换用户或匿名请求为 403/401；刷新能反映 webhook 后状态 |
 | Web 管理端 | `/admin/stones` | 商品、售价、启用状态、库存 | operator 可操作；customer 为 403；每次保存产生审计记录 |
