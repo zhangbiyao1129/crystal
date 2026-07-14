@@ -18,15 +18,16 @@
 2. `docs/superpowers/agent-execution-manifest.yaml`
 3. 本计划中对应任务
 
-执行者不得并行修改共享文件；每次只激活 manifest 的一个任务。每个任务的完成证据固定写入 `docs/evidence/<task-id>.md`，格式为：基线 SHA、失败测试命令/结果、实现后测试命令/结果、静态检查、变更文件、风险、提交 SHA。不得以“已编写代码”或“本地可启动”替代证据。
+执行者不得并行修改共享文件；每次只激活 manifest 的一个任务。每个任务的完成证据固定写入 `docs/evidence/<task-id>.md`，格式为：基线 SHA、失败测试命令/结果、实现后测试命令/结果、静态检查、变更文件、风险、提交 SHA。不得以“已编写代码”或“本地可启动”替代证据。所有 Go 命令均在 `backend/` 目录执行；所有 Docker Compose 命令均从仓库根目录执行。
 
 ### 任务依赖图
 
 ```text
 T01 → T02 → T03 → T04 → T05 → T06 → T07 → T08 → release-gate
+ T00 ────────────────────────────────────────┘
 ```
 
-任何任务只能在其左侧依赖任务的 evidence 文件存在且 manifest 状态为 `complete` 后开始。所有任务均按红、绿、复核、提交四个阶段完成。
+任何任务只能在其左侧依赖任务的 evidence 文件存在且 manifest 状态为 `complete` 后开始。T00 是外部账号探针：即使它因凭据或开发者配置阻断，T01-T06 仍可离线执行；但 T07 的真实登录验收必须等 T00 完成。所有任务均按红、绿、复核、提交四个阶段完成。
 
 ## 文件结构
 
@@ -37,38 +38,50 @@ backend/
   internal/{auth,catalog,design,cart,order,payment,notification,admin}/
   internal/platform/{db,httpx,providers,observability}/
   db/{migrations,queries}/
+  tests/{integration,contract}/
   api/openapi.yaml
   sqlc.yaml
   go.mod
 apps/mobile/                      # Expo App
   app/                            # Expo Router 页面
   src/{api,features,auth}/
+  package.json
+  app.json
 infra/{compose,postgres,caddy,backup}/
-tests/{integration,contract,e2e}/
+app/admin/                         # 现有 Web 中的运营后台页面
 ```
 
-### 任务 1：建立可重复的后端骨架
+### 任务 T00：外部依赖与原生登录探针
+
+**文件：** 创建 `docs/evidence/T00.md`、`apps/mobile/app.json`、`apps/mobile/.env.example`、`backend/.env.example`。
+
+- [ ] 列出 Clerk、Stripe、Resend、R2、Apple Developer、Google Cloud、Google Play 的账号、测试环境、回调域名、Bundle ID、Android package name 和当前负责人；缺失项在 `T00.md` 标为 `blocked_external`，不得填入真实凭据。
+- [ ] 创建最小 Expo 工程，只配置固定 `ios.bundleIdentifier` 与 `android.package`；运行 `npx expo config --type public`，预期输出两个值且不包含 secret。
+- [ ] 配置 Clerk 测试实例的 Apple/Google provider 后，分别在 iOS 和 Android 完成一次登录探针；若缺开发者配置，保存精确阻断原因并继续 T01-T06 的离线工作。
+- [ ] 提交：`chore(mobile): add external integration readiness evidence`。
+
+### 任务 T01：建立可重复的后端骨架
 
 **文件：** 创建 `backend/go.mod`、`backend/cmd/api/main.go`、`backend/internal/platform/httpx/router.go`、`backend/internal/platform/httpx/health_test.go`、`infra/compose/docker-compose.yml`、`backend/Dockerfile`。
 
 - [ ] 编写 `GET /healthz` 的失败测试：断言 HTTP 200 和 `{ "status": "ok" }`。
-- [ ] 运行 `go test ./internal/platform/httpx -run TestHealthz`，预期失败：包或 handler 不存在。
+- [ ] 运行 `cd backend && go test ./internal/platform/httpx -run TestHealthz`，预期失败：包或 handler 不存在。
 - [ ] 实现 chi router、request ID 中间件、JSON 错误格式和 health handler。
-- [ ] 运行 `go test ./...`，预期通过；运行 `docker compose -f infra/compose/docker-compose.yml up --build`，预期 API 与 Postgres healthcheck 健康。
+- [ ] 运行 `cd backend && go test ./...`，预期通过；运行 `docker compose -f infra/compose/docker-compose.yml up --build`，预期 API 与 Postgres healthcheck 健康。
 - [ ] 提交：`feat(backend): add Go API skeleton`。
 
-### 任务 2：建立数据库迁移、查询和测试数据库
+### 任务 T02：建立数据库迁移、查询和测试数据库
 
-**文件：** 创建 `backend/db/migrations/000001_initial.sql`、`backend/db/queries/users.sql`、`backend/sqlc.yaml`、`backend/internal/platform/db/tx.go`、`tests/integration/postgres_test.go`。
+**文件：** 创建 `backend/db/migrations/000001_initial.sql`、`backend/db/queries/users.sql`、`backend/sqlc.yaml`、`backend/internal/platform/db/tx.go`、`backend/tests/integration/postgres_test.go`。
 
 - [ ] 先测试：在空 PostgreSQL 容器运行迁移后，`users.clerk_user_id` 重复插入必须失败。
 - [ ] 运行该测试，预期失败：迁移或查询不存在。
 - [ ] 实现 `users`、`roles`、`audit_logs`，所有时间为 `timestamptz`，公开 ID 为 UUIDv7；用 `sqlc generate` 生成查询代码。
 - [ ] 用事务 helper 包装读写，并在测试中验证回滚不会留下数据。
-- [ ] 运行 `go test ./tests/integration -run TestMigrations` 与 `go vet ./...`，预期通过。
+- [ ] 运行 `cd backend && go test ./tests/integration -run TestMigrations && go vet ./...`，预期通过。
 - [ ] 提交：`feat(data): add identity schema and migrations`。
 
-### 任务 3：认证、权限与 OpenAPI 契约
+### 任务 T03：认证、权限与 OpenAPI 契约
 
 **文件：** 创建 `backend/api/openapi.yaml`、`backend/internal/auth/verifier.go`、`backend/internal/auth/middleware.go`、`backend/internal/auth/middleware_test.go`、`apps/mobile/src/api/generated/`。
 
@@ -79,48 +92,49 @@ tests/{integration,contract,e2e}/
 - [ ] 运行 `go test ./...` 与客户端类型检查，预期通过。
 - [ ] 提交：`feat(auth): add Clerk verification and API contract`。
 
-### 任务 4：商品、设计、报价与购物袋
+### 任务 T04：商品、设计、报价与购物袋
 
 **文件：** 创建 `backend/internal/catalog/*`、`backend/internal/design/*`、`backend/internal/cart/*`、对应 SQL 查询、迁移、单元测试和 OpenAPI 路径。
 
 - [ ] 先测试报价：最多三种水晶；停用水晶不可报价；金额以美分整数计算；历史 quote 不受随后价格更新影响。
 - [ ] 先测试购物袋授权：用户只能读写自己的设计和购物袋。
-- [ ] 实现商品/价格/库存表、设计及其项目、不可变 quote、cart/cart_items；所有写入口校验所属用户。
+- [ ] 实现商品/价格/库存表、`shipping_rates`、设计及其项目、不可变 quote、cart/cart_items；服务端 quote 返回商品小计、运费、税额和总额，所有写入口校验所属用户。
 - [ ] 运行模块单元测试、PostgreSQL 集成测试和 OpenAPI 契约测试，预期通过。
 - [ ] 提交：`feat(commerce): add catalog design quote and cart`。
 
-### 任务 5：支付、库存、订单和 Webhook
+### 任务 T05：支付、库存、订单、税费与 Webhook
 
-**文件：** 创建 `backend/internal/order/*`、`backend/internal/payment/stripe.go`、`backend/internal/payment/webhook_test.go`、订单/库存/支付迁移、Stripe 事件夹具。
+**文件：** 创建 `backend/internal/order/*`、`backend/internal/payment/stripe.go`、`backend/internal/payment/webhook_test.go`、`backend/internal/fulfillment/*`、订单/库存/地址/物流/支付迁移、Stripe 事件夹具。
 
 - [ ] 先写失败测试：重复 Webhook 仅产生一笔订单变更；付款成功后库存扣减一次；付款失败与过期预占释放库存。
-- [ ] 实现数据库事务：创建 `pending_payment` 订单、库存预占、PaymentIntent 记录；只由签名校验通过的 Webhook 迁移订单状态。
+- [ ] 先写失败测试：美国地址的 Stripe Tax 金额写入订单快照；无地址不能创建 PaymentIntent；发货后顾客只能读取自己的 carrier/tracking number；退款必须显式选择库存回补策略。
+- [ ] 实现数据库事务：创建 `shipping_addresses`、`pending_payment` 订单、库存预占、税额快照、PaymentIntent 记录；只由签名校验通过的 Webhook 迁移订单状态。
 - [ ] 为创建 PaymentIntent、退款和管理状态修改实现 `Idempotency-Key` 存储与重放结果。
 - [ ] 使用 Stripe 测试模式与签名夹具运行成功/失败/重复/乱序回放；运行全量集成测试。
 - [ ] 提交：`feat(payment): add idempotent checkout and Stripe webhooks`。
 
-### 任务 6：Outbox、通知、图片与管理操作
+### 任务 T06：Outbox、通知、图片与管理操作
 
-**文件：** 创建 `backend/internal/notification/*`、`backend/internal/platform/providers/{email,push,storage}/`、`backend/cmd/worker/main.go`、`backend/internal/admin/*`、迁移与测试。
+**文件：** 创建 `backend/internal/notification/*`、`backend/internal/platform/providers/{email,push,storage}/`、`backend/cmd/worker/main.go`、`backend/internal/admin/*`、`app/admin/{page.tsx,stones/page.tsx,orders/page.tsx,users/page.tsx}`、迁移与测试。
 
 - [ ] 先测试：订单付款事务提交后恰有一个 outbox 任务；事务回滚后无任务；失败任务按退避策略重试。
 - [ ] 实现 `FOR UPDATE SKIP LOCKED` 领取、锁租约、有限重试和死信状态；Worker 不监听公网端口。
 - [ ] 实现 Resend 邮件、Expo token 登记/Push、R2 签名上传；夹具验证外部 provider 失败不回滚已支付订单。
-- [ ] 实现运营商品/库存/订单操作与管理员审计日志。
+- [ ] 实现运营商品/库存/订单操作与管理员审计日志；实现受角色保护的 Web 管理页面，用生成的 OpenAPI client 管理商品、录入发货信息、退款并查看审计记录。
 - [ ] 运行 Worker 集成测试和管理权限测试，预期通过。
 - [ ] 提交：`feat(operations): add outbox notifications storage and admin APIs`。
 
-### 任务 7：Expo App 与现有 Web 联调
+### 任务 T07：Expo App 与现有 Web 联调
 
 **文件：** 创建 `apps/mobile/app/*`、`apps/mobile/src/features/{auth,design,cart,checkout,orders}/*`、`apps/mobile/src/api/client.ts`；修改现有 `app/page.tsx` 仅使其调用生成的 API client。
 
 - [ ] 先写 App 层测试：未登录进入保存/结账跳登录；报价错误显示服务端 message；重复点击结账复用 idempotency key。
 - [ ] 实现 Clerk 原生 Apple/Google 登录、设计器数据同步、购物袋、Stripe PaymentSheet、订单页和 Push token 注册。
-- [ ] 使用同一 OpenAPI client 接入 Web 的设计保存与购物袋，保留现有展示布局和本地预览交互。
+- [ ] 使用同一 OpenAPI client 接入 Web 的设计保存与购物袋，保留现有展示布局和本地预览交互；将社区“复刻灵感”明确保留为本地演示数据，隐藏“发布/点赞”入口，直到另有社区规格，禁止显示不可用的持久化承诺。
 - [ ] 在 iOS 与 Android 模拟器/真机分别完成登录、保存、测试支付和订单刷新；记录截图及失败日志。
 - [ ] 提交：`feat(app): connect mobile and web commerce flows`。
 
-### 任务 8：部署、备份、观测与最终验收
+### 任务 T08：部署、备份、观测与最终验收
 
 **文件：** 创建 `infra/compose/docker-compose.prod.yml`、`infra/caddy/Caddyfile`、`infra/backup/{backup.sh,restore-test.sh}`、`.github/workflows/ci.yml`、`docs/runbooks/{deploy,rollback,restore}.md`。
 

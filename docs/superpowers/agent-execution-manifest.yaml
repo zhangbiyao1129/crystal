@@ -18,45 +18,59 @@ execution_rules:
     - refund
   evidence_directory: docs/evidence
 tasks:
+  - id: T00
+    title: External dependency and native login readiness
+    status: planned
+    depends_on: []
+    plan_section: "任务 T00：外部依赖与原生登录探针"
+    required_evidence: [provider_inventory, expo_identifiers, ios_login_probe, android_login_probe]
   - id: T01
     title: Go API and Compose baseline
+    status: planned
     depends_on: []
-    plan_section: "任务 1：建立可重复的后端骨架"
+    plan_section: "任务 T01：建立可重复的后端骨架"
     required_evidence: [healthz_red, healthz_green, compose_smoke]
   - id: T02
     title: PostgreSQL schema and generated queries
     depends_on: [T01]
-    plan_section: "任务 2：建立数据库迁移、查询和测试数据库"
+    status: planned
+    plan_section: "任务 T02：建立数据库迁移、查询和测试数据库"
     required_evidence: [migration_red, migration_green, transaction_rollback]
   - id: T03
     title: Authentication and API contract
     depends_on: [T02]
-    plan_section: "任务 3：认证、权限与 OpenAPI 契约"
+    status: planned
+    plan_section: "任务 T03：认证、权限与 OpenAPI 契约"
     required_evidence: [jwt_red, jwt_green, contract_generation]
   - id: T04
     title: Catalog design quote and cart
     depends_on: [T03]
-    plan_section: "任务 4：商品、设计、报价与购物袋"
+    status: planned
+    plan_section: "任务 T04：商品、设计、报价与购物袋"
     required_evidence: [quote_rules, ownership, quote_snapshot]
   - id: T05
     title: Checkout inventory and payment webhooks
     depends_on: [T04]
-    plan_section: "任务 5：支付、库存、订单和 Webhook"
-    required_evidence: [webhook_duplicate, inventory_release, payment_success]
+    status: planned
+    plan_section: "任务 T05：支付、库存、订单、税费与 Webhook"
+    required_evidence: [webhook_duplicate, inventory_release, payment_success, tax_snapshot, shipment_visibility]
   - id: T06
     title: Worker notifications storage and admin APIs
     depends_on: [T05]
-    plan_section: "任务 6：Outbox、通知、图片与管理操作"
+    status: planned
+    plan_section: "任务 T06：Outbox、通知、图片与管理操作"
     required_evidence: [outbox_atomicity, worker_retry, admin_audit]
   - id: T07
     title: Mobile and Web integration
-    depends_on: [T06]
-    plan_section: "任务 7：Expo App 与现有 Web 联调"
+    depends_on: [T00, T06]
+    status: planned
+    plan_section: "任务 T07：Expo App 与现有 Web 联调"
     required_evidence: [ios_flow, android_flow, web_flow]
   - id: T08
     title: Production-like deployment and recovery
     depends_on: [T07]
-    plan_section: "任务 8：部署、备份、观测与最终验收"
+    status: planned
+    plan_section: "任务 T08：部署、备份、观测与最终验收"
     required_evidence: [compose_clean_boot, backup_restore, webhook_replay]
 release_gate:
   - all_tasks_complete
