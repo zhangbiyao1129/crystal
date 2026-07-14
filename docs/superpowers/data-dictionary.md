@@ -1,6 +1,6 @@
 # AURA 数据字典
 
-所有金额字段为 `bigint` 美分，所有业务时间为 `timestamptz`，所有公开 ID 为 UUIDv7。除特别说明外，所有表均有 `id bigint primary key`、`public_id uuid unique not null`、`created_at timestamptz not null`、`updated_at timestamptz not null`。
+所有金额字段为 `bigint` 美分，所有业务时间为 `timestamptz`，所有公开 ID 为 UUIDv7。可直接执行的字段类型、可空性、外键动作、检查约束、唯一与部分唯一索引以 [schema-contract.sql](contracts/schema-contract.sql) 为唯一真相；T02 必须将它拆成 goose 迁移，不得删改约束。
 
 | 表 | 关键字段与约束 | 用途 |
 |---|---|---|
@@ -16,8 +16,9 @@
 | shipping_rates | `name`、`amount_cents >= 0`、`active boolean`、`country=US` | 运营配置的单一有效国内运费 |
 | orders | `user_id fk`、`status`、`currency`、`subtotal_cents`、`shipping_cents`、`tax_cents`、`total_cents`、`address_snapshot jsonb` | 成交事实；金额和地址永不回写 |
 | order_items | `order_id fk`、`stone_snapshot jsonb`、`quantity`、`unit_price_cents` | 成交项目快照 |
-| inventory_reservations | `order_id unique`、`stone_id`、`quantity`、`expires_at`、`released_at` | 付款前库存预占 |
-| payment_attempts | `order_id`、`stripe_payment_intent_id unique`、`idempotency_key unique`、`status` | 支付尝试 |
+| inventory_reservations | `unique(order_id, stone_id)`、`stone_id`、`quantity`、`status`、`expires_at`、`released_at` | 付款前库存预占；一笔订单可占用多种水晶 |
+| payment_attempts | `order_id`、`stripe_payment_intent_id unique`、`status` | 支付尝试 |
+| idempotency_records | `unique(user_id, route, idempotency_key)`、`request_hash`、`response_status`、`response_body` | 所有用户写请求的安全重放 |
 | webhook_events | `provider=stripe`、`provider_event_id unique`、`received_at`、`processed_at` | Webhook 幂等 |
 | shipments | `order_id fk`、`carrier`、`tracking_number`、`shipped_at` | 人工履约录入 |
 | refunds | `order_id fk`、`amount_cents`、`restore_inventory boolean`、`reason` | 退款与库存回补决定 |
@@ -30,4 +31,4 @@
 
 ## 并发规则
 
-预占使用单事务的条件更新：只有 `on_hand - reserved >= quantity` 时递增 `reserved` 和插入 reservation；否则返回 `OUT_OF_STOCK`。过期扫描每分钟释放 `expires_at < now()` 且未 `released_at` 的 reservation。Webhook 成功处理以 `webhook_events.provider_event_id` 唯一约束为第一道幂等锁。
+预占、过期、成功/失败/乱序 Webhook 与退款的精确事务顺序和竞态测试矩阵以 [checkout-state-machine.md](contracts/checkout-state-machine.md) 为唯一真相。Webhook 成功处理以 `(provider, provider_event_id)` 唯一约束为第一道幂等锁。

@@ -29,6 +29,12 @@
 - 结论：PASS / FAIL
 - 未覆盖风险：
 
+## 必填证据清单
+
+每一项必须与 manifest 中当前任务的 `required_evidence` 同名，并使用 `- [x] <证据名>` 标记。未选中、缺少命令、非零退出码或复核 FAIL 均不得将任务标为 `complete`。
+
+- [ ] <required_evidence_name>
+
 ## 外部阻断（仅 blocked_external）
 
 - blocker：

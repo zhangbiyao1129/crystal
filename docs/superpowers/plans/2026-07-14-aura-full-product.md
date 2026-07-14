@@ -21,8 +21,14 @@
 5. `docs/superpowers/contracts/api-contract.md`
 6. `docs/superpowers/templates/evidence.md`
 7. 本计划中对应任务
+8. `docs/superpowers/contracts/openapi.yaml`
+9. `docs/superpowers/contracts/schema-contract.sql`
+10. `docs/superpowers/contracts/checkout-state-machine.md`
+11. `docs/superpowers/mobile-and-admin-acceptance.md`
+12. `docs/superpowers/deployment-prerequisites.md`
+13. `docs/superpowers/execution-units.yaml`
 
-执行者先运行 `ruby docs/superpowers/scripts/validate-execution-manifest.rb docs/superpowers/agent-execution-manifest.yaml`。执行者不得并行修改共享文件；每次只激活 manifest 的一个任务。每个任务的完成证据固定写入 `docs/evidence/<task-id>.md`，并从模板复制；不得以“已编写代码”或“本地可启动”替代证据。所有 Go 命令均在 `backend/` 目录执行；所有 Docker Compose 命令均从仓库根目录执行。
+执行者先运行 `ruby docs/superpowers/scripts/validate-execution-manifest.rb docs/superpowers/agent-execution-manifest.yaml`。`execution-units.yaml` 是唯一原子工作清单：一个 unit 只允许完成一个红-绿-提交循环，文件白名单、依赖、失败测试、实现、绿测和证据均已定义。执行者不得并行修改共享文件；每次只激活一个 unit。每个 unit 的完成证据固定写入 `docs/evidence/<unit-id>.md`，并从模板复制；不得以“已编写代码”或“本地可启动”替代证据。所有 Go 命令均在 `backend/` 目录执行；所有 Docker Compose 命令均从仓库根目录执行。
 
 ### 任务依赖图
 
@@ -55,16 +61,20 @@ infra/{compose,postgres,caddy,backup}/
 app/admin/                         # 现有 Web 中的运营后台页面
 ```
 
-### 任务 T00：外部依赖与原生登录探针
+### 阶段 T00：外部依赖与原生登录探针
+
+执行 U001–U003。下列内容是阶段边界说明，不得代替 atomic unit。
 
 **文件：** 创建 `docs/evidence/T00.md`、`apps/mobile/app.json`、`apps/mobile/.env.example`、`backend/.env.example`。
 
 - [ ] 列出 Clerk、Stripe、Resend、R2、Apple Developer、Google Cloud、Google Play 的账号、测试环境、回调域名、Bundle ID、Android package name 和当前负责人；缺失项在 `T00.md` 标为 `blocked_external`，不得填入真实凭据。
-- [ ] 在仓库根目录运行 `npx create-expo-app apps/mobile --template blank-typescript --yes`，随后在 `apps/mobile/package.json` 将 `expo` 固定到 `~52.0.0`，新增脚本 `"typecheck": "tsc --noEmit"` 并生成 lockfile；再配置固定 `ios.bundleIdentifier` 与 `android.package`；运行 `cd apps/mobile && npm run typecheck && npx expo config --type public`，预期输出两个值且不包含 secret。
+- [ ] 仅按 `U001` 使用 SDK 52 对应模板初始化 Expo，执行 `npx expo install --fix` 生成 npm lockfile，并配置固定 `ios.bundleIdentifier` 与 `android.package`；运行 `cd apps/mobile && npm run typecheck && npx expo config --type public`，预期输出两个值且不包含 secret。不得使用浮动最新版 `create-expo-app` 后再手动降级 Expo。
 - [ ] 配置 Clerk 测试实例的 Apple/Google provider 后，分别在 iOS 和 Android 完成一次登录探针；若缺开发者配置，保存精确阻断原因并继续 T01-T06 的离线工作。
 - [ ] 提交：`chore(mobile): add external integration readiness evidence`。
 
-### 任务 T01：建立可重复的后端骨架
+### 阶段 T01：建立可重复的后端骨架
+
+执行 U004–U006。下列内容是阶段边界说明，不得代替 atomic unit。
 
 **文件：** 创建 `backend/go.mod`、`backend/cmd/api/main.go`、`backend/internal/platform/httpx/router.go`、`backend/internal/platform/httpx/health_test.go`、`infra/compose/docker-compose.yml`、`backend/Dockerfile`。
 
@@ -74,7 +84,9 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 运行 `cd backend && go test ./...`，预期通过；运行 `docker compose -f infra/compose/docker-compose.yml up --build`，预期 API 与 Postgres healthcheck 健康。
 - [ ] 提交：`feat(backend): add Go API skeleton`。
 
-### 任务 T02：建立数据库迁移、查询和测试数据库
+### 阶段 T02：建立数据库迁移、查询和测试数据库
+
+执行 U007–U009。`schema-contract.sql` 的约束必须逐条迁移和测试。
 
 **文件：** 创建 `backend/db/migrations/000001_initial.sql`、`backend/db/queries/users.sql`、`backend/sqlc.yaml`、`backend/internal/platform/db/tx.go`、`backend/tests/integration/postgres_test.go`。
 
@@ -85,7 +97,9 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 运行 `cd backend && go test ./tests/integration -run TestMigrations && go vet ./...`，预期通过。
 - [ ] 提交：`feat(data): add identity schema and migrations`。
 
-### 任务 T03：认证、权限与 OpenAPI 契约
+### 阶段 T03：认证、权限与 OpenAPI 契约
+
+执行 U010–U012。`openapi.yaml` 是来源，禁止由 Markdown 表格重新设计接口。
 
 **文件：** 创建 `backend/api/openapi.yaml`、`backend/internal/auth/verifier.go`、`backend/internal/auth/middleware.go`、`backend/internal/auth/middleware_test.go`、`apps/mobile/src/api/generated/`。
 
@@ -96,7 +110,9 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 运行 `cd backend && go test ./...` 与 `cd apps/mobile && npm run typecheck`，预期通过。
 - [ ] 提交：`feat(auth): add Clerk verification and API contract`。
 
-### 任务 T04：商品、设计、报价与购物袋
+### 阶段 T04：商品、设计、报价与购物袋
+
+执行 U013–U016。
 
 **文件：** 创建 `backend/internal/catalog/*`、`backend/internal/design/*`、`backend/internal/cart/*`、对应 SQL 查询、迁移、单元测试和 OpenAPI 路径。
 
@@ -106,7 +122,9 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 运行模块单元测试、PostgreSQL 集成测试和 OpenAPI 契约测试，预期通过。
 - [ ] 提交：`feat(commerce): add catalog design quote and cart`。
 
-### 任务 T05：支付、库存、订单、税费与 Webhook
+### 阶段 T05：支付、库存、订单、税费与 Webhook
+
+执行 U017–U021，严格使用 `checkout-state-machine.md`。
 
 **文件：** 创建 `backend/internal/order/*`、`backend/internal/payment/stripe.go`、`backend/internal/payment/webhook_test.go`、`backend/internal/fulfillment/*`、订单/库存/地址/物流/支付迁移、Stripe 事件夹具。
 
@@ -117,7 +135,9 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 使用 Stripe 测试模式与签名夹具运行成功/失败/重复/乱序回放；运行全量集成测试。
 - [ ] 提交：`feat(payment): add idempotent checkout and Stripe webhooks`。
 
-### 任务 T06：Outbox、通知、图片与管理操作
+### 阶段 T06：Outbox、通知、图片与管理操作
+
+执行 U022–U024。
 
 **文件：** 创建 `backend/internal/notification/*`、`backend/internal/platform/providers/{email,push,storage}/`、`backend/cmd/worker/main.go`、`backend/internal/admin/*`、`app/admin/{page.tsx,stones/page.tsx,orders/page.tsx,users/page.tsx}`、迁移与测试。
 
@@ -128,7 +148,9 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 运行 Worker 集成测试和管理权限测试，预期通过。
 - [ ] 提交：`feat(operations): add outbox notifications storage and admin APIs`。
 
-### 任务 T07：Expo App 与现有 Web 联调
+### 阶段 T07：Expo App 与现有 Web 联调
+
+执行 U025–U027，全部 UI 验收以 `mobile-and-admin-acceptance.md` 为准。
 
 **文件：** 创建 `apps/mobile/app/*`、`apps/mobile/src/features/{auth,design,cart,checkout,orders}/*`、`apps/mobile/src/api/client.ts`；修改现有 `app/page.tsx` 仅使其调用生成的 API client。
 
@@ -138,7 +160,11 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 在 iOS 与 Android 模拟器/真机分别完成登录、保存、测试支付和订单刷新；记录截图及失败日志。
 - [ ] 提交：`feat(app): connect mobile and web commerce flows`。
 
-### 任务 T08：部署、备份、观测与最终验收
+### 阶段 T08：部署、备份、观测与最终验收
+
+执行 U028–U030。外部账户/服务器缺失时依据 `deployment-prerequisites.md` 标记阻断，禁止虚构上线。
+
+U030、T08 及所有阶段均标记 `complete` 后，才在干净工作区执行一次独立发布判定：`ruby docs/superpowers/scripts/validate-execution-manifest.rb docs/superpowers/agent-execution-manifest.yaml --release`。该命令不是 U030 的绿测，成功也不授权部署；它只证明离线交付门禁已满足。
 
 **文件：** 创建 `infra/compose/docker-compose.prod.yml`、`infra/caddy/Caddyfile`、`infra/backup/{backup.sh,restore-test.sh}`、`.github/workflows/ci.yml`、`docs/runbooks/{deploy,rollback,restore}.md`。
 
@@ -151,6 +177,6 @@ app/admin/                         # 现有 Web 中的运营后台页面
 
 ## 执行顺序与门禁
 
-任务 1-3 完成后才允许 App 请求后端；任务 4 完成后才创建支付；任务 5 完成后才启用支付 UI；任务 6 完成后才启用通知；任务 8 全部通过后才可使用生产凭据。
+T01–T03 完成后才允许 App 请求后端；T04 完成后才创建支付；T05 完成后才启用支付 UI；T06 完成后才启用通知；T08 全部通过且用户授权后才可使用生产凭据。
 
 禁止跳过：失败测试、Stripe 重复 Webhook 回放、数据库恢复演练、iOS/Android 各一次真机联调。

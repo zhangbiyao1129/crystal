@@ -1,6 +1,6 @@
 # AURA API 契约
 
-基础 URL：`https://api.<domain>/v1`。受保护请求必须带 `Authorization: Bearer <Clerk access token>`；CORS 仅允许 `https://<web-domain>`、Expo development origin 和生产 App。所有成功响应为 `{ "data": ... , "request_id": "uuid" }`；所有错误为 `{ "error": { "code": "...", "message": "..." }, "request_id": "uuid" }`。
+唯一可生成、可验证的 API 真相是同目录的 [openapi.yaml](openapi.yaml)。本文件只保留执行规则，表格与简写类型定义不再是契约来源。基础 URL 在部署时以 `AURA_PUBLIC_API_BASE_URL` 注入；受保护请求必须带 `Authorization: Bearer <Clerk access token>`。允许的 CORS origin 只能来自 `AURA_WEB_ORIGIN`、`AURA_EXPO_DEV_ORIGIN` 和 `AURA_EXPO_PROD_ORIGIN`，缺失时 API 拒绝启动。
 
 | 方法与路径 | 请求 | 成功响应 | 失败码 |
 |---|---|---|---|
@@ -19,6 +19,6 @@
 | POST/PATCH `/admin/stones` | `{sku,name,inventory_mode,unit_price_cents,active}` | `Stone` | FORBIDDEN, INVALID_INPUT |
 | PATCH `/admin/inventory/{stone_id}` | `{on_hand,reason}` | `Inventory` | FORBIDDEN, INVALID_INPUT |
 
-`Stone={id,sku,name,unit_price_cents,currency,active}`；`Design={id,bead_size_mm,wrist_cm,items:[{stone_id,position}],status}`；`ShippingAddress={id,recipient_name,line1,line2?,city,state,postal_code,country:"US",phone}`；`Quote={id,expires_at,subtotal_cents,shipping_cents,tax_cents,total_cents,currency}`；`Cart={id,items:[{id,quote:Quote,quantity}]}`；`Shipment={id,carrier,tracking_number,shipped_at}`；`Order={id,status,items:[{stone_snapshot,quantity,unit_price_cents}],subtotal_cents,shipping_cents,tax_cents,total_cents,currency,address:ShippingAddress,shipment?,created_at}`；`Inventory={stone_id,on_hand,reserved,available}`；`Refund={id,order_id,amount_cents,restore_inventory,status}`。`Idempotency-Key` 长度 16-128，服务端对同一用户、路径、key、请求 body hash 重放首次成功结果；同 key 不同 body 返回 `IDEMPOTENCY_CONFLICT`。
+路径、类型、必填字段、状态码、错误 Envelope、分页和 `Idempotency-Key` 约束均以 `openapi.yaml` 为准。除 Stripe webhook 外，所有写接口必须带该 header，并按 (user_id, route, key) 与 request hash 安全重放；后端实现和 Web/Expo client 均只能由该文件生成或实现；任何接口变更必须先改 YAML，再更新夹具和生成物。
 
-在 T03，AI 必须将本文件逐字转换为 `backend/api/openapi.yaml`，运行 `npx @openapitools/openapi-generator-cli generate -i backend/api/openapi.yaml -g typescript-fetch -o apps/mobile/src/api/generated`，并运行 `npx @stoplight/prism-cli mock backend/api/openapi.yaml` 回放每条路径的契约夹具。生成器版本及命令写入 T03 evidence。
+在 T03，AI 必须原样复制 `docs/superpowers/contracts/openapi.yaml` 到 `backend/api/openapi.yaml`，运行 `npx @openapitools/openapi-generator-cli generate -i backend/api/openapi.yaml -g typescript-fetch -o apps/mobile/src/api/generated`，并运行 `npx @stoplight/prism-cli mock backend/api/openapi.yaml` 回放每条路径的契约夹具。生成器版本、YAML 校验和命令写入 T03 evidence。

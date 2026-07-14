@@ -60,7 +60,7 @@ API 是唯一写入业务数据的入口。Worker 不接收公网请求；只读
 - 状态为 `pending_payment`、`paid`、`in_production`、`shipped`、`delivered`、`cancelled`、`refunded`。
 - 创建 PaymentIntent 时，在事务内建立库存预占；预占在失效、付款失败或取消时释放；Webhook 付款成功时正式扣减。
 - `webhook_events.provider_event_id` 唯一；任何 Stripe 事件重复送达只处理一次。
-- 所有创建支付、退款和订单状态修改均有 idempotency key 与审计记录。
+- 所有用户发起的写请求均有按 (user_id, route, idempotency_key) 作用域的安全重放与审计记录；Stripe webhook 以 provider event ID 幂等。
 - `shipping_addresses` 是订单创建时的不可变地址快照；下单前由 Stripe Tax 按美国目的地计算税额并写入订单。
 - `shipping_rates` 保存运营人员维护的美国境内有效运费；创建订单时把运费写入不可变订单快照，客户端不能自行传入运费。
 - `shipments` 保存运营人员录入的承运商、追踪号和发货时间；首版不接第三方物流 API，但订单页必须展示这些资料。
@@ -106,7 +106,7 @@ API 是唯一写入业务数据的入口。Worker 不接收公网请求；只读
 
 ## AI 自驱执行契约
 
-本规格、同日期计划、`docs/superpowers/agent-execution-manifest.yaml`、工具链、数据字典、API 契约、evidence 模板与 manifest 校验脚本一起构成唯一执行输入。AI 必须按 manifest 的顺序执行，禁止根据“看起来合理”擅自增加产品能力、修改已冻结决策或跳过证据。
+本规格、同日期计划、`docs/superpowers/agent-execution-manifest.yaml`、`execution-units.yaml`、工具链、数据字典、OpenAPI、SQL schema contract、支付状态机、界面验收、部署前置、evidence 模板与 manifest 校验脚本一起构成唯一执行输入。AI 必须按 unit 依赖顺序执行，禁止根据“看起来合理”擅自增加产品能力、修改已冻结决策或跳过证据。
 
 ### 冻结决策
 
@@ -118,14 +118,16 @@ API 是唯一写入业务数据的入口。Worker 不接收公网请求；只读
 
 ### 每个任务的强制循环
 
-1. 读取 manifest 中当前任务的前置任务证据与目标文件；工作区不干净或基线测试失败时停止。
+1. 读取当前 execution unit 的前置 unit 证据、文件白名单、失败测试、绿测和目标文件；工作区不干净或基线测试失败时停止。
 2. 先新增最小失败测试并运行，保存失败命令与输出摘要。
 3. 只实现使该测试通过的最小代码；运行任务指定的精确验证命令。
 4. 运行静态检查与全量相关测试；检查 diff 只包含当前任务文件。
-5. 将命令、退出码、测试数量、关键断言写入 `docs/evidence/<task-id>.md`。
-6. 提交当前任务文件和证据；独立复核通过后才把 manifest 中任务状态更新为 `complete`。
+5. 将命令、退出码、测试数量、关键断言写入 `docs/evidence/<unit-id>.md`，并逐一勾选该 unit 的 evidence 名称。
+6. 提交当前 unit 文件和证据；独立复核通过后才把该 unit 状态更新为 `complete`。阶段状态只能在其全部 units complete、且汇总证据 `docs/evidence/<Txx>.md` 勾选 manifest 的 `required_evidence` 后更新为 `complete`。
 
-manifest 中每项任务的 `status` 只能是 `planned`、`active`、`blocked_external`、`complete`。执行者开始任务时将它改为 `active`；只有所有 `required_evidence` 对应证据存在并通过独立复核时才能改为 `complete`。`blocked_external` 必须附带 `blocker`、`needed_from_user` 和 `offline_work_remaining`。
+manifest 与 execution unit 中的 `status` 只能是 `planned`、`active`、`blocked_external`、`complete`。执行者开始 unit 时将它改为 `active`；只有所有 evidence 对应证据存在并通过独立复核时才能改为 `complete`。`blocked_external` 必须附带 `blocker`、`needed_from_user` 和 `offline_work_remaining`。validator 必须在每次状态变化、合并和 release 前运行；`--release` 仅在所有阶段、所有 unit 和 release evidence 均 complete 后通过。
+
+开始 unit 的提交必须记录 `active_from_commit`（开始前的 HEAD SHA）。实现和绿测先在 status=active 时提交；随后把该实现提交 SHA 写入 `implementation_commit`，连同 evidence 与 status=complete 提交。validator 对 active unit 比对从 active_from_commit 到工作区的文件范围；对 complete unit 比对 active_from_commit 到 implementation_commit 的提交范围。两种范围都只能含 unit files 白名单、状态台账和该 unit/阶段 evidence。
 
 ### 阻断与升级
 
