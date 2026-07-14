@@ -16,9 +16,13 @@
 
 1. `docs/superpowers/specs/2026-07-14-aura-full-product-design.md`
 2. `docs/superpowers/agent-execution-manifest.yaml`
-3. 本计划中对应任务
+3. `docs/superpowers/toolchain.md`
+4. `docs/superpowers/data-dictionary.md`
+5. `docs/superpowers/contracts/api-contract.md`
+6. `docs/superpowers/templates/evidence.md`
+7. 本计划中对应任务
 
-执行者不得并行修改共享文件；每次只激活 manifest 的一个任务。每个任务的完成证据固定写入 `docs/evidence/<task-id>.md`，格式为：基线 SHA、失败测试命令/结果、实现后测试命令/结果、静态检查、变更文件、风险、提交 SHA。不得以“已编写代码”或“本地可启动”替代证据。所有 Go 命令均在 `backend/` 目录执行；所有 Docker Compose 命令均从仓库根目录执行。
+执行者先运行 `ruby docs/superpowers/scripts/validate-execution-manifest.rb docs/superpowers/agent-execution-manifest.yaml`。执行者不得并行修改共享文件；每次只激活 manifest 的一个任务。每个任务的完成证据固定写入 `docs/evidence/<task-id>.md`，并从模板复制；不得以“已编写代码”或“本地可启动”替代证据。所有 Go 命令均在 `backend/` 目录执行；所有 Docker Compose 命令均从仓库根目录执行。
 
 ### 任务依赖图
 
@@ -56,7 +60,7 @@ app/admin/                         # 现有 Web 中的运营后台页面
 **文件：** 创建 `docs/evidence/T00.md`、`apps/mobile/app.json`、`apps/mobile/.env.example`、`backend/.env.example`。
 
 - [ ] 列出 Clerk、Stripe、Resend、R2、Apple Developer、Google Cloud、Google Play 的账号、测试环境、回调域名、Bundle ID、Android package name 和当前负责人；缺失项在 `T00.md` 标为 `blocked_external`，不得填入真实凭据。
-- [ ] 创建最小 Expo 工程，只配置固定 `ios.bundleIdentifier` 与 `android.package`；运行 `npx expo config --type public`，预期输出两个值且不包含 secret。
+- [ ] 在仓库根目录运行 `npx create-expo-app apps/mobile --template blank-typescript --yes`，随后在 `apps/mobile/package.json` 将 `expo` 固定到 `~52.0.0`，新增脚本 `"typecheck": "tsc --noEmit"` 并生成 lockfile；再配置固定 `ios.bundleIdentifier` 与 `android.package`；运行 `cd apps/mobile && npm run typecheck && npx expo config --type public`，预期输出两个值且不包含 secret。
 - [ ] 配置 Clerk 测试实例的 Apple/Google provider 后，分别在 iOS 和 Android 完成一次登录探针；若缺开发者配置，保存精确阻断原因并继续 T01-T06 的离线工作。
 - [ ] 提交：`chore(mobile): add external integration readiness evidence`。
 
@@ -89,7 +93,7 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 使用固定 JWKS 夹具运行测试，预期失败：middleware 不存在。
 - [ ] 实现 JWKS 缓存验证、用户 upsert、角色检查；定义 `/v1/me` 与统一错误 schema。
 - [ ] 从 OpenAPI 生成 TypeScript client；在契约测试中调用 `/v1/me` 并校验响应符合 schema。
-- [ ] 运行 `go test ./...` 与客户端类型检查，预期通过。
+- [ ] 运行 `cd backend && go test ./...` 与 `cd apps/mobile && npm run typecheck`，预期通过。
 - [ ] 提交：`feat(auth): add Clerk verification and API contract`。
 
 ### 任务 T04：商品、设计、报价与购物袋

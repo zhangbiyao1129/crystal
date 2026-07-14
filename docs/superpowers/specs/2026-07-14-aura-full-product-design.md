@@ -106,7 +106,7 @@ API 是唯一写入业务数据的入口。Worker 不接收公网请求；只读
 
 ## AI 自驱执行契约
 
-本规格与同日期计划、`docs/superpowers/agent-execution-manifest.yaml` 一起构成唯一执行输入。AI 必须按 manifest 的顺序执行，禁止根据“看起来合理”擅自增加产品能力、修改已冻结决策或跳过证据。
+本规格、同日期计划、`docs/superpowers/agent-execution-manifest.yaml`、工具链、数据字典、API 契约、evidence 模板与 manifest 校验脚本一起构成唯一执行输入。AI 必须按 manifest 的顺序执行，禁止根据“看起来合理”擅自增加产品能力、修改已冻结决策或跳过证据。
 
 ### 冻结决策
 

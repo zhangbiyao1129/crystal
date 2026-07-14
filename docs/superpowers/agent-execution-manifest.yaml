@@ -2,6 +2,11 @@ spec_version: 1
 project: aura-crystal
 spec: docs/superpowers/specs/2026-07-14-aura-full-product-design.md
 plan: docs/superpowers/plans/2026-07-14-aura-full-product.md
+toolchain: docs/superpowers/toolchain.md
+data_dictionary: docs/superpowers/data-dictionary.md
+api_contract: docs/superpowers/contracts/api-contract.md
+evidence_template: docs/superpowers/templates/evidence.md
+validator: docs/superpowers/scripts/validate-execution-manifest.rb
 branch_prefix: feature/aura-product
 execution_rules:
   one_active_task: true
@@ -82,3 +87,4 @@ release_gate:
   - compose_clean_boot_passes
   - backup_restore_passes
   - no_unapproved_production_action
+  - manifest_validator_passes

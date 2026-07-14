@@ -1,0 +1,33 @@
+# AURA 数据字典
+
+所有金额字段为 `bigint` 美分，所有业务时间为 `timestamptz`，所有公开 ID 为 UUIDv7。除特别说明外，所有表均有 `id bigint primary key`、`public_id uuid unique not null`、`created_at timestamptz not null`、`updated_at timestamptz not null`。
+
+| 表 | 关键字段与约束 | 用途 |
+|---|---|---|
+| users | `clerk_user_id text unique not null`、`email text`、`role customer/operator/admin` | 本地身份与角色映射 |
+| stones | `sku text unique`、`name`、`active boolean`、`inventory_mode finite/unlimited` | 可选水晶 |
+| stone_prices | `stone_id fk`、`currency char(3)`、`unit_price_cents >= 0`、`active_from`、`active_to` | 历史价格，任一时刻每 stone/currency 仅一条有效价格 |
+| inventory | `stone_id fk unique`、`on_hand integer >= 0`、`reserved integer >= 0`、`version integer` | 有限库存；可售量为 `on_hand-reserved` |
+| designs | `user_id fk`、`status draft/saved`、`bead_size_mm`、`wrist_cm` | 用户设计 |
+| design_items | `design_id fk`、`stone_id fk`、`position smallint check 1..3`、`unique(design_id, position)` | 最多三种水晶 |
+| quotes | `design_id fk`、`currency`、`subtotal_cents`、`shipping_cents`、`tax_cents`、`total_cents`、`expires_at` | 不可变报价快照 |
+| carts/cart_items | `cart.user_id unique`、`cart_item.quote_id` | 用户当前购物袋 |
+| shipping_addresses | `user_id fk`、`recipient_name`、`line1`、`city`、`state`、`postal_code`、`country=US`、`phone` | 地址；订单复制为快照 |
+| shipping_rates | `name`、`amount_cents >= 0`、`active boolean`、`country=US` | 运营配置的单一有效国内运费 |
+| orders | `user_id fk`、`status`、`currency`、`subtotal_cents`、`shipping_cents`、`tax_cents`、`total_cents`、`address_snapshot jsonb` | 成交事实；金额和地址永不回写 |
+| order_items | `order_id fk`、`stone_snapshot jsonb`、`quantity`、`unit_price_cents` | 成交项目快照 |
+| inventory_reservations | `order_id unique`、`stone_id`、`quantity`、`expires_at`、`released_at` | 付款前库存预占 |
+| payment_attempts | `order_id`、`stripe_payment_intent_id unique`、`idempotency_key unique`、`status` | 支付尝试 |
+| webhook_events | `provider=stripe`、`provider_event_id unique`、`received_at`、`processed_at` | Webhook 幂等 |
+| shipments | `order_id fk`、`carrier`、`tracking_number`、`shipped_at` | 人工履约录入 |
+| refunds | `order_id fk`、`amount_cents`、`restore_inventory boolean`、`reason` | 退款与库存回补决定 |
+| outbox_jobs | `topic`、`payload jsonb`、`status pending/leased/complete/dead`、`attempts`、`available_at` | 事务外通知 |
+| audit_logs | `actor_user_id`、`action`、`target_type`、`target_public_id`、`before jsonb`、`after jsonb` | 管理操作审计 |
+
+## 状态转移
+
+`pending_payment → paid → in_production → shipped → delivered`；`pending_payment → cancelled`；`paid|in_production|shipped|delivered → refunded`。只有 Stripe 已验证的成功事件可以进入 `paid`；operator/admin 可进入制作、发货、完成；admin 才可退款。每次转移必须写入 audit_logs 和 outbox_jobs。
+
+## 并发规则
+
+预占使用单事务的条件更新：只有 `on_hand - reserved >= quantity` 时递增 `reserved` 和插入 reservation；否则返回 `OUT_OF_STOCK`。过期扫描每分钟释放 `expires_at < now()` 且未 `released_at` 的 reservation。Webhook 成功处理以 `webhook_events.provider_event_id` 唯一约束为第一道幂等锁。
