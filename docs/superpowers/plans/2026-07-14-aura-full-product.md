@@ -10,6 +10,24 @@
 
 ---
 
+## 自驱执行入口
+
+执行者先读取：
+
+1. `docs/superpowers/specs/2026-07-14-aura-full-product-design.md`
+2. `docs/superpowers/agent-execution-manifest.yaml`
+3. 本计划中对应任务
+
+执行者不得并行修改共享文件；每次只激活 manifest 的一个任务。每个任务的完成证据固定写入 `docs/evidence/<task-id>.md`，格式为：基线 SHA、失败测试命令/结果、实现后测试命令/结果、静态检查、变更文件、风险、提交 SHA。不得以“已编写代码”或“本地可启动”替代证据。
+
+### 任务依赖图
+
+```text
+T01 → T02 → T03 → T04 → T05 → T06 → T07 → T08 → release-gate
+```
+
+任何任务只能在其左侧依赖任务的 evidence 文件存在且 manifest 状态为 `complete` 后开始。所有任务均按红、绿、复核、提交四个阶段完成。
+
 ## 文件结构
 
 ```text
