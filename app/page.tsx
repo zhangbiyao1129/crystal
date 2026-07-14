@@ -4,6 +4,17 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { catalogStones, type Stone, type StoneId } from "@/lib/catalog";
 
 type Language = "EN" | "ZH";
+type Currency = "USD" | "EUR" | "GBP";
+
+const displayRates: Record<Currency, number> = { USD: 1, EUR: 0.875, GBP: 0.745 };
+
+function formatPrice(valueInUsd: number, currency: Currency, language: Language) {
+  return new Intl.NumberFormat(language === "ZH" ? "zh-CN" : "en-US", {
+    style: "currency",
+    currency,
+    maximumFractionDigits: 0,
+  }).format(valueInUsd * displayRates[currency]);
+}
 
 const navItems = [
   {
@@ -79,6 +90,7 @@ function copy(language: Language, english: string, chinese: string) {
 
 export default function Home() {
   const [language, setLanguage] = useState<Language>("EN");
+  const [currency, setCurrency] = useState<Currency>("USD");
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [stones, setStones] = useState<Stone[]>(catalogStones);
@@ -187,6 +199,14 @@ export default function Home() {
         </nav>
 
         <div className="header-actions">
+          <label className="currency-control">
+            <span className="sr-only">Currency</span>
+            <select className="currency-select" value={currency} onChange={(event) => setCurrency(event.target.value as Currency)} aria-label="Currency">
+              <option value="USD">USD</option>
+              <option value="EUR">EUR</option>
+              <option value="GBP">GBP</option>
+            </select>
+          </label>
           <button className="language-toggle" type="button" onClick={() => setLanguage(language === "EN" ? "ZH" : "EN")}>
             {language === "EN" ? "中文" : "EN"}
           </button>
@@ -198,6 +218,12 @@ export default function Home() {
           </button>
         </div>
       </header>
+
+      <div className="shipping-strip" role="status">
+        <span>{copy(language, "Global delivery", "全球配送")}</span>
+        <span>USD · EUR · GBP</span>
+        <span>{copy(language, "Delivery and taxes calculated at checkout", "运费与税费将在结账时计算")}</span>
+      </div>
 
       <section className="hero" id="top">
         <img src="/lumi-hero.png" alt="AURA custom crystal bracelet in sea-green, clear and amber stones" />
@@ -276,7 +302,7 @@ export default function Home() {
             <div className="stage-readout">
               <div><span>{copy(language, "Beads", "珠数")}</span><strong>{beadCount}</strong></div>
               <div><span>{copy(language, "Wrist", "手围")}</span><strong>{wrist} cm</strong></div>
-              <div><span>{copy(language, "From", "起价")}</span><strong>${price}</strong></div>
+              <div><span>{copy(language, "From", "起价")}</span><strong>{formatPrice(price, currency, language)}</strong></div>
             </div>
           </section>
 
@@ -307,7 +333,7 @@ export default function Home() {
             </div>
 
             <div className="studio-checkout">
-              <div><span>{copy(language, "Current design", "当前设计")}</span><strong>${price}</strong></div>
+              <div><span>{copy(language, "Current design", "当前设计")}</span><strong>{formatPrice(price, currency, language)}</strong></div>
               <button className="button button-dark" type="button" onClick={addToBag}>{copy(language, "Add design to bag", "加入购物袋")}</button>
               <button className="quiet-button" type="button" onClick={() => setToast(copy(language, "Design saved to your AURA Studio.", "设计已保存到 AURA Studio。"))}>{copy(language, "Save for later", "稍后继续")}</button>
             </div>
