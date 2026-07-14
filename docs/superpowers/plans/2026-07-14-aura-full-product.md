@@ -27,6 +27,7 @@
 11. `docs/superpowers/mobile-and-admin-acceptance.md`
 12. `docs/superpowers/deployment-prerequisites.md`
 13. `docs/superpowers/execution-units.yaml`
+14. `docs/superpowers/contracts/automation-contract.md`
 
 执行者先运行 `ruby docs/superpowers/scripts/validate-execution-manifest.rb docs/superpowers/agent-execution-manifest.yaml`。`execution-units.yaml` 是唯一原子工作清单：一个 unit 只允许完成一个红-绿-提交循环，文件白名单、依赖、失败测试、实现、绿测和证据均已定义。执行者不得并行修改共享文件；每次只激活一个 unit。每个 unit 的完成证据固定写入 `docs/evidence/<unit-id>.md`，并从模板复制；不得以“已编写代码”或“本地可启动”替代证据。所有 Go 命令均在 `backend/` 目录执行；所有 Docker Compose 命令均从仓库根目录执行。
 
@@ -86,7 +87,7 @@ app/admin/                         # 现有 Web 中的运营后台页面
 
 ### 阶段 T02：建立数据库迁移、查询和测试数据库
 
-执行 U007–U009。`schema-contract.sql` 的约束必须逐条迁移和测试。
+执行 U007、U008、U009、U008A（严格按 `execution-units.yaml` 的依赖顺序，而非编号顺序）。`schema-contract.sql` 的约束必须逐条迁移和测试；未取得 `admin_bootstrap` 与 `initial_shipping_rate` evidence，T02 不得完成。
 
 **文件：** 创建 `backend/db/migrations/000001_initial.sql`、`backend/db/queries/users.sql`、`backend/sqlc.yaml`、`backend/internal/platform/db/tx.go`、`backend/tests/integration/postgres_test.go`。
 
@@ -94,6 +95,7 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 运行该测试，预期失败：迁移或查询不存在。
 - [ ] 实现 `users`、`roles`、`audit_logs`，所有时间为 `timestamptz`，公开 ID 为 UUIDv7；用 `sqlc generate` 生成查询代码。
 - [ ] 用事务 helper 包装读写，并在测试中验证回滚不会留下数据。
+- [ ] 实现仅部署终端可调用的 `bootstrap-admin` 与 `bootstrap-shipping-rate`，严格遵循 `deployment-prerequisites.md`：相同参数可幂等重试，不同既有状态非零退出，并为成功初始化写入 audit_logs。
 - [ ] 运行 `cd backend && go test ./tests/integration -run TestMigrations && go vet ./...`，预期通过。
 - [ ] 提交：`feat(data): add identity schema and migrations`。
 
@@ -143,8 +145,8 @@ app/admin/                         # 现有 Web 中的运营后台页面
 
 - [ ] 先测试：订单付款事务提交后恰有一个 outbox 任务；事务回滚后无任务；失败任务按退避策略重试。
 - [ ] 实现 `FOR UPDATE SKIP LOCKED` 领取、锁租约、有限重试和死信状态；Worker 不监听公网端口。
-- [ ] 实现 Resend 邮件、Expo token 登记/Push、R2 签名上传；夹具验证外部 provider 失败不回滚已支付订单。
-- [ ] 实现运营商品/库存/订单操作与管理员审计日志；实现受角色保护的 Web 管理页面，用生成的 OpenAPI client 管理商品、录入发货信息、退款并查看审计记录。
+- [ ] 实现 Resend 邮件、Expo token 登记/Push、R2 签名上传与 HEAD 完成确认；夹具验证外部 provider 失败不回滚已支付订单，未确认或非本人文件不能绑定商品。
+- [ ] 实现运营商品/库存/订单/运费操作与管理员审计日志；改价必须以单一事务关闭旧价格区间并创建新价格，运费必须原子替换唯一有效记录；实现受角色保护的 Web 管理页面，用生成的 OpenAPI client 管理商品图片、商品、运费、录入发货信息、退款并查看审计记录。
 - [ ] 运行 Worker 集成测试和管理权限测试，预期通过。
 - [ ] 提交：`feat(operations): add outbox notifications storage and admin APIs`。
 
@@ -170,7 +172,7 @@ U030、T08 及所有阶段均标记 `complete` 后，才在干净工作区执行
 
 - [ ] 先写 Compose 冒烟脚本：从空 volume 启动、执行迁移、等待 healthcheck、请求 `/healthz` 与受保护 endpoint。
 - [ ] 实现多阶段 Go 镜像、非 root 用户、资源限制、Caddy TLS、仅内部 PostgreSQL 网络、API/Worker healthcheck。
-- [ ] 实现加密备份上传与空实例恢复测试；恢复脚本必须校验订单数量和迁移版本。
+- [ ] 按 `automation-contract.md` 实现 age 加密备份、SHA-256 sidecar、30 天保留与空实例恢复；恢复脚本必须校验迁移版本、订单数量和订单总额，并在失败时清理 restore Compose 服务。
 - [ ] CI 依次执行格式化、静态检查、单元测试、PostgreSQL 集成测试、OpenAPI 生成无差异、镜像构建与 Compose 冒烟。
 - [ ] 执行最终验收：双端真实登录、Stripe Webhook 回放、订单邮件/Push、备份恢复、容器重启恢复；保存证据。
 - [ ] 提交：`chore(ops): add deploy rollback and recovery verification`。

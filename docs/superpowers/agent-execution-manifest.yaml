@@ -5,6 +5,7 @@ plan: docs/superpowers/plans/2026-07-14-aura-full-product.md
 toolchain: docs/superpowers/toolchain.md
 data_dictionary: docs/superpowers/data-dictionary.md
 api_contract: docs/superpowers/contracts/api-contract.md
+automation_contract: docs/superpowers/contracts/automation-contract.md
 evidence_template: docs/superpowers/templates/evidence.md
 validator: docs/superpowers/scripts/validate-execution-manifest.rb
 execution_units: docs/superpowers/execution-units.yaml
@@ -44,8 +45,8 @@ tasks:
     depends_on: [T01]
     status: planned
     plan_section: "任务 T02：建立数据库迁移、查询和测试数据库"
-    required_evidence: [migration_red, migration_green, transaction_rollback]
-    evidence_from_units: {migration_red: U007, migration_green: U007, transaction_rollback: U008}
+    required_evidence: [migration_red, migration_green, transaction_rollback, admin_bootstrap, initial_shipping_rate]
+    evidence_from_units: {migration_red: U007, migration_green: U007, transaction_rollback: U008, admin_bootstrap: U008A, initial_shipping_rate: U008A}
   - id: T03
     title: Authentication and API contract
     depends_on: [T02]
@@ -72,8 +73,8 @@ tasks:
     depends_on: [T05]
     status: planned
     plan_section: "任务 T06：Outbox、通知、图片与管理操作"
-    required_evidence: [outbox_atomicity, storage_push, worker_retry, notification_delivery, admin_audit, role_management, order_state_transition]
-    evidence_from_units: {outbox_atomicity: U022, storage_push: U022A, worker_retry: U023, notification_delivery: U023, admin_audit: U024, role_management: U024, order_state_transition: U024}
+    required_evidence: [outbox_atomicity, storage_push, upload_binding, worker_retry, notification_delivery, admin_audit, role_management, order_state_transition, price_history, shipping_rate_atomicity]
+    evidence_from_units: {outbox_atomicity: U022, storage_push: U022A, upload_binding: U024, worker_retry: U023, notification_delivery: U023, admin_audit: U024, role_management: U024, order_state_transition: U024, price_history: U024, shipping_rate_atomicity: U024}
   - id: T07
     title: Mobile and Web integration
     depends_on: [T00, T06]
@@ -86,8 +87,8 @@ tasks:
     depends_on: [T07]
     status: planned
     plan_section: "任务 T08：部署、备份、观测与最终验收"
-    required_evidence: [compose_clean_boot, backup_restore, webhook_replay]
-    evidence_from_units: {compose_clean_boot: U028, backup_restore: U028, webhook_replay: U030}
+    required_evidence: [compose_clean_boot, backup_restore, backup_integrity, webhook_replay]
+    evidence_from_units: {compose_clean_boot: U028, backup_restore: U028, backup_integrity: U028, webhook_replay: U030}
 release_gate:
   all_tasks_complete: []
   openapi_generated_client_clean: ['U010:contract_reproducibility']

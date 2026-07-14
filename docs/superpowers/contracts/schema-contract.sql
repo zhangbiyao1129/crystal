@@ -21,7 +21,8 @@ CREATE TABLE users (
 CREATE TABLE stones (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, public_id uuid NOT NULL UNIQUE,
   sku text NOT NULL UNIQUE, name text NOT NULL, active boolean NOT NULL DEFAULT true,
-  inventory_mode inventory_mode NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+  inventory_mode inventory_mode NOT NULL, image_file_id bigint NOT NULL UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE stone_prices (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, stone_id bigint NOT NULL REFERENCES stones(id) ON DELETE RESTRICT,
@@ -92,8 +93,10 @@ CREATE TABLE uploaded_files (
   content_type text NOT NULL CHECK(content_type IN ('image/jpeg','image/png','image/webp')),
   content_length bigint NOT NULL CHECK(content_length BETWEEN 1 AND 10485760),
   sha256 char(64) NOT NULL, status text NOT NULL CHECK(status IN ('pending','uploaded','rejected')) DEFAULT 'pending',
-  expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+  expires_at timestamptz NOT NULL, uploaded_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK ((status = 'pending' AND uploaded_at IS NULL) OR (status = 'uploaded' AND uploaded_at IS NOT NULL) OR status = 'rejected')
 );
+ALTER TABLE stones ADD CONSTRAINT stones_image_file_id_fkey FOREIGN KEY (image_file_id) REFERENCES uploaded_files(id) ON DELETE RESTRICT;
 CREATE TABLE device_push_tokens (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token text NOT NULL UNIQUE, platform text NOT NULL CHECK(platform IN ('ios','android')),
