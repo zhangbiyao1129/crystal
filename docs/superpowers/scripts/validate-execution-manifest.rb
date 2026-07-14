@@ -88,6 +88,7 @@ units.each do |unit|
       raise "#{id} implementation_commit is not a commit SHA" unless implementation_commit.match?(/\A[0-9a-f]{40}\z/)
       raise "#{id} implementation_commit does not exist" unless system("git", "-C", manifest_path.dirname.join("..", "..").cleanpath.to_s, "cat-file", "-e", "#{implementation_commit}^{commit}", out: File::NULL, err: File::NULL)
       repo = manifest_path.dirname.join("..", "..").cleanpath.to_s
+      raise "#{id} implementation_commit must strictly follow active_from_commit" if sha == implementation_commit
       raise "#{id} implementation_commit precedes active_from_commit" unless system("git", "-C", repo, "merge-base", "--is-ancestor", sha, implementation_commit, out: File::NULL, err: File::NULL)
       raise "#{id} implementation_commit is not reachable from HEAD" unless system("git", "-C", repo, "merge-base", "--is-ancestor", implementation_commit, "HEAD", out: File::NULL, err: File::NULL)
     end

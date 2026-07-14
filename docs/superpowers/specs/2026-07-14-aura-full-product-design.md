@@ -129,6 +129,8 @@ manifest 与 execution unit 中的 `status` 只能是 `planned`、`active`、`bl
 
 开始 unit 的提交必须记录 `active_from_commit`（开始前的 HEAD SHA）。实现和绿测先在 status=active 时提交；随后把该实现提交 SHA 写入 `implementation_commit`，连同 evidence 与 status=complete 提交。validator 对 active unit 比对从 active_from_commit 到工作区的文件范围；对 complete unit 比对 active_from_commit 到 implementation_commit 的提交范围。两种范围都只能含 unit files 白名单、状态台账和该 unit/阶段 evidence。
 
+U003 的真实设备证据固定为两行：`- iOS：PASS|BLOCKED；设备：<非敏感标识>；provider：Apple|Google|Email` 与对应 Android 行。运行 `validate-native-probe.rb docs/evidence/U003.md` 是该 unit 的 Green 命令；任何 BLOCKED 结果仍须按执行契约把 U003 标记为 `blocked_external`，不能标记 complete。
+
 ### 阻断与升级
 
 - 连续三次相同命令失败时，停止重试，记录根因、已验证事实、下一步最小实验。
