@@ -58,7 +58,7 @@ API 是唯一写入业务数据的入口。Worker 不接收公网请求；只读
 
 - `orders` 保存设计和商品的成交快照，禁止通过后续改价影响历史订单。
 - 状态为 `pending_payment`、`paid`、`in_production`、`shipped`、`delivered`、`cancelled`、`refunded`。
-- 创建 PaymentIntent 时，在事务内建立库存预占；预占在失效、付款失败或取消时释放；Webhook 付款成功时正式扣减。
+- 创建 PaymentIntent 时，在事务内建立库存预占；`payment_intent.payment_failed` 保留预占以允许同一 PaymentIntent 换支付方式重试，只有预占失效或 PaymentIntent 取消时释放；Webhook 付款成功时正式扣减。
 - `webhook_events.provider_event_id` 唯一；任何 Stripe 事件重复送达只处理一次。
 - 所有用户发起的写请求均有按 (user_id, route, idempotency_key) 作用域的安全重放与审计记录；Stripe webhook 以 provider event ID 幂等。
 - `shipping_addresses` 是订单创建时的不可变地址快照；下单前由 Stripe Tax 按美国目的地计算税额并写入订单。
@@ -94,7 +94,7 @@ API 是唯一写入业务数据的入口。Worker 不接收公网请求；只读
 
 完成定义：
 
-1. iOS 与 Android 真机均完成 Apple/Google 登录、保存设计、购物袋、Stripe 测试付款、订单查询。
+1. iOS 真机完成 Apple 与 Google 登录，Android 真机完成 Google 登录；Email 验证码至少在任一平台完成；iOS 与 Android 均完成保存设计、购物袋、Stripe 测试付款、订单查询和 Push 收件确认。
 2. Stripe CLI 或测试回放验证成功、失败、重复、乱序 Webhook；订单和库存均正确。
 3. Docker Compose 在干净机器完成迁移、健康检查、API 冒烟测试；Caddy 只暴露 80/443。
 4. 每日备份上传至 R2/S3，并在空 PostgreSQL 实例实际恢复通过。
@@ -125,14 +125,14 @@ API 是唯一写入业务数据的入口。Worker 不接收公网请求；只读
 2. 先新增最小失败测试并运行，保存失败命令与输出摘要。
 3. 只实现使该测试通过的最小代码；运行任务指定的精确验证命令。
 4. 运行静态检查与全量相关测试；检查 diff 只包含当前任务文件。
-5. 将命令、退出码、测试数量、关键断言写入 `docs/evidence/<unit-id>.md`，并逐一勾选该 unit 的 evidence 名称。
+5. 将命令、退出码、测试数量、关键断言写入 `docs/evidence/<unit-id>.md`，逐一勾选该 unit 的 evidence 名称；执行器同时生成 `docs/evidence/results/<unit-id>.json`，记录固定 Green 命令、SHA-256、零退出码和 UTC 时间，校验器会重放该命令。
 6. 提交实现和 Green 证据，记录 `implementation_commit`。独立复核通过后，先提交完整 evidence；随后在 unit 中记录该提交的 `evidence_commit`，并用下一个 completion commit 提交 `status=complete` 和状态台账。validator 必须检查 completion commit 的父提交就是 `evidence_commit`，并检查从 `active_from_commit` 到 completion commit 的完整范围。阶段状态只能在其全部 units complete、且汇总证据 `docs/evidence/<Txx>.md` 勾选 manifest 的 `required_evidence` 后更新为 `complete`。
 
 manifest 与 execution unit 中的 `status` 只能是 `planned`、`active`、`blocked_external`、`complete`。执行者开始 unit 时将它改为 `active`；只有所有 evidence 对应证据存在并通过独立复核时才能改为 `complete`。`blocked_external` 必须附带 `blocker`、`needed_from_user` 和 `offline_work_remaining`。validator 必须在每次状态变化、合并和 release 前运行；`--release` 仅在所有阶段、所有 unit 和 release evidence 均 complete 后通过。
 
-开始 unit 的提交必须记录 `active_from_commit`（开始前的 HEAD SHA）。实现和 Green 先在 status=active 时提交，并记录 `implementation_commit`；独立复核通过后，再提交 evidence、status=complete 和 `completion_commit`。validator 对 active unit 比对从 active_from_commit 到工作区的文件范围；对 complete unit 比对从 active_from_commit 到 completion_commit 的完整范围。两种范围都只能含 unit files 白名单、状态台账和该 unit/阶段 evidence。
+开始 unit 的提交必须记录 `active_from_commit`（开始前的 HEAD SHA）。实现和 Green 先在 status=active 时提交，并记录 `implementation_commit`；独立复核通过后，再提交 evidence、机器 Green 结果、status=complete 和 `completion_commit`。validator 对 active unit 比对从 active_from_commit 到工作区的文件范围；对 complete unit 比对从 active_from_commit 到 completion_commit 的完整范围。两种范围都只能含 unit files 白名单、状态台账、该 unit/阶段 evidence 和该 unit 的机器结果。
 
-U003 的真实设备登录证据必须遵循 `eas-and-native-acceptance.md` 的 provider 矩阵：iOS Apple、iOS Google、Android Google，以及任一平台 Email，共 4 条 PASS 行；每条都必须含设备非敏感标识、build ID 和 development/preview channel。只有这些原生构建证据有效；任何 BLOCKED 结果都必须把 U003 标记为 `blocked_external`，不能标记 complete 或满足 release gate。U026 还必须通过专用原生流程校验，验证双端 PaymentSheet、订单刷新、订单公开 ID 和 Push 登记，不能用登录证据替代。
+U003 的真实设备登录证据必须遵循 `eas-and-native-acceptance.md` 的 provider 矩阵：iOS Apple、iOS Google、Android Google，以及任一平台 Email，共 4 条 PASS 行；每条都必须含设备非敏感标识、build ID 和 development/preview channel。只有这些原生构建证据有效；任何 BLOCKED 结果都必须把 U003 标记为 `blocked_external`，不能标记 complete 或满足 release gate。U026 还必须通过专用原生流程校验：EAS 只验证双端 build ID 的平台、完成状态与 development/preview 属性；服务端在创建 PaymentIntent 时保存原生请求头的 build/platform，并在订单查询时以同一请求头和订单事实验证双端 PaymentSheet、订单刷新、订单公开 ID 和 Push 登记，不能用登录证据替代。
 
 ### 阻断与升级
 

@@ -11,16 +11,16 @@
 | GET/PUT `/cart` | PUT `{quote_ids:[uuid]}`，原子替换 1–10 个不重复 design quote | `Cart` | QUOTE_EXPIRED, FORBIDDEN |
 | PUT `/checkout/shipping-address` | US address fields | `ShippingAddress` | INVALID_ADDRESS |
 | POST `/checkout/quote` | header `Idempotency-Key`，`{cart_id,shipping_address_id}` | `Quote`，含 `checkout_quote_id` 和 Stripe Tax calculation 摘要 | CART_EMPTY, ADDRESS_REQUIRED, TAX_UNAVAILABLE |
-| POST `/checkout/payment-intent` | header `Idempotency-Key`，`{cart_id,shipping_address_id,checkout_quote_id,native_build_id?,native_platform?}`；两个原生关联字段必须同时出现或同时省略 | `{order_id,client_secret}` | IDEMPOTENCY_CONFLICT, OUT_OF_STOCK, QUOTE_EXPIRED, TAX_UNAVAILABLE |
-| GET `/orders` | `cursor?` | `{items:[Order],next_cursor?}` | UNAUTHENTICATED |
-| GET `/orders/{id}` | 无 | `Order` | FORBIDDEN, NOT_FOUND |
+| POST `/checkout/payment-intent` | header `Idempotency-Key`；原生客户端还必须同时带 `X-Native-Build-Id`、`X-Native-Platform`、`X-Native-Device-Id-SHA256`、`X-Native-Is-Physical: true`、一次性 `X-Native-Attestation`，Web 客户端全部省略；`{cart_id,shipping_address_id,checkout_quote_id}` | `{order_id,client_secret}` | IDEMPOTENCY_CONFLICT, OUT_OF_STOCK, QUOTE_EXPIRED, TAX_UNAVAILABLE |
+| GET `/orders` | `cursor?`；原生客户端同时带与创建订单相同的 build/platform/device/physical headers，服务端先按这四项过滤再分页；Web 全部省略并返回所有本人订单 | `{items:[Order],next_cursor?}` | UNAUTHENTICATED, INVALID_INPUT |
+| GET `/orders/{id}` | 原生客户端带与创建订单相同的 build/platform/device/physical 四个 header；Web 客户端全部省略 | `Order` | FORBIDDEN, NOT_FOUND |
 | POST `/webhooks/stripe` | raw signed body | `{received:true}` | INVALID_SIGNATURE |
 | POST `/uploads/presign` | operator/admin；`{content_type,content_length,sha256}` | `UploadSlot` | FORBIDDEN, INVALID_UPLOAD |
 | POST `/uploads/{id}/complete` | operator/admin；空对象 | `UploadFile(status=uploaded)` | FORBIDDEN, UPLOAD_EXPIRED, UPLOAD_MISMATCH |
 | GET `/admin/orders` | operator/admin；`cursor?`、`status?` | `{items:[Order],next_cursor?}` | FORBIDDEN, INVALID_CURSOR |
 | GET `/admin/orders/{id}` | operator/admin | `Order` | FORBIDDEN, NOT_FOUND |
 | POST `/admin/orders/{id}/shipments` | `{carrier,tracking_number}` | `Shipment` | FORBIDDEN, INVALID_STATE |
-| POST `/admin/refunds` | header `Idempotency-Key`，`{order_id,restore_inventory,reason}`；仅全额 | `Refund` | FORBIDDEN, INVALID_STATE |
+| POST `/admin/refunds` | **仅 admin**；header `Idempotency-Key`，`{order_id,restore_inventory,reason}`；仅全额，且只允许 `paid`、`in_production`、`shipped`、`delivered`；其他状态返回 `INVALID_STATE` 且不得调用 provider、回补库存或创建 Tax transaction | `Refund` | FORBIDDEN, INVALID_STATE |
 | POST `/admin/refunds/{id}/retry` | header `Idempotency-Key`，`{reason}`；只重试既有 failed 记录并复用 provider key | `Refund` | FORBIDDEN, INVALID_STATE |
 | GET `/admin/stones` | operator/admin；`cursor?`，含 inactive | `{items:[Stone],next_cursor?}` | FORBIDDEN, INVALID_CURSOR |
 | POST/PATCH `/admin/stones` | `{sku,name,inventory_mode,unit_price_cents,active,image_file_id}` | `Stone` | FORBIDDEN, INVALID_INPUT, UPLOAD_NOT_READY |

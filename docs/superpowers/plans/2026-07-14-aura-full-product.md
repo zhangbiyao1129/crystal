@@ -62,15 +62,15 @@ infra/{compose,postgres,caddy,backup}/
 app/admin/                         # 现有 Web 中的运营后台页面
 ```
 
-### 阶段 T00：外部依赖与原生登录探针
+### 阶段 T00：外部依赖与 Expo 标识
 
-执行 U001–U003。下列内容是阶段边界说明，不得代替 atomic unit。
+执行 U001–U002。下列内容是阶段边界说明，不得代替 atomic unit。
 
-**文件：** 创建 `docs/evidence/T00.md`、`apps/mobile/app.json`、`apps/mobile/.env.example`、`backend/.env.example`。
+**文件：** 创建 `docs/evidence/T00.md`、`apps/mobile/app.json`、`apps/mobile/.env.example`。后端环境变量示例归 U004，在建立后端骨架时创建 `backend/.env.example`。
 
 - [ ] 列出 Clerk、Stripe、Resend、R2、Apple Developer、Google Cloud、Google Play 的账号、测试环境、回调域名、Bundle ID、Android package name 和当前负责人；缺失项在 `T00.md` 标为 `blocked_external`，不得填入真实凭据。
-- [ ] 仅按 `U001` 使用 SDK 52 对应模板初始化 Expo，执行 `npx expo install --fix` 生成 npm lockfile，并配置固定 `ios.bundleIdentifier` 与 `android.package`；运行 `cd apps/mobile && npm run typecheck && npx expo config --type public`，预期输出两个值且不包含 secret。不得使用浮动最新版 `create-expo-app` 后再手动降级 Expo。
-- [ ] 配置 Clerk 测试实例的 Apple/Google provider 后，分别在 iOS 和 Android 完成一次登录探针；若缺开发者配置，保存精确阻断原因并继续 T01-T06 的离线工作。
+- [ ] 仅按 `U001` 使用 SDK 52 对应模板初始化 Expo，执行 `npx expo install --fix` 生成 `apps/mobile/package-lock.json`，保留根目录现有 Web 使用的 `pnpm-lock.yaml`，并配置固定 `ios.bundleIdentifier` 与 `android.package`；运行 `cd apps/mobile && npm run typecheck && npx expo config --type public`，预期输出两个值且不包含 secret。不得使用浮动最新版 `create-expo-app` 后再手动降级 Expo。
+- [ ] 仅记录 Clerk、Apple/Google、EAS 等原生登录前置 readiness；真实 iOS/Android provider 登录探针延后到 T07 的 U003，在 U022A 提供服务端 probe 写入与 verification API 后执行。
 - [ ] 提交：`chore(mobile): add external integration readiness evidence`。
 
 ### 阶段 T01：建立可重复的后端骨架
@@ -105,7 +105,7 @@ app/admin/                         # 现有 Web 中的运营后台页面
 
 **文件：** 创建 `backend/api/openapi.yaml`、`backend/internal/auth/verifier.go`、`backend/internal/auth/middleware.go`、`backend/internal/auth/middleware_test.go`、`apps/src/api/generated/`。
 
-- [ ] 先测试：缺少 Bearer token 返回 `UNAUTHENTICATED`；非管理员调用管理接口返回 `FORBIDDEN`；有效 Clerk JWT 建立本地用户。
+- [ ] 先测试：缺少 Bearer token 返回 `UNAUTHENTICATED`；非管理员调用管理接口返回 `FORBIDDEN`；固定 JWKS 的有效 Clerk JWT 首次请求原子创建本地 customer、重复请求不重复创建、并发首次请求不返回唯一约束错误，且 `/v1/me` 返回该本地授权主体。
 - [ ] 使用固定 JWKS 夹具运行测试，预期失败：middleware 不存在。
 - [ ] 实现 JWKS 缓存验证、用户 upsert、角色检查；定义 `/v1/me` 与统一错误 schema。
 - [ ] 从 OpenAPI 生成 TypeScript client；在契约测试中调用 `/v1/me` 并校验响应符合 schema。
@@ -120,7 +120,7 @@ app/admin/                         # 现有 Web 中的运营后台页面
 
 - [ ] 先测试报价：最多三种水晶；停用水晶不可报价；金额以美分整数计算；历史 quote 不受随后价格更新影响。
 - [ ] 先测试购物袋授权：用户只能读写自己的设计和购物袋。
-- [ ] 实现商品/价格/库存表、`shipping_rates`、设计及其项目、不可变 quote、cart/cart_items；服务端 quote 返回商品小计、运费、税额和总额，所有写入口校验所属用户。
+- [ ] 实现商品/价格/库存表、`shipping_rates`、设计及其项目、subtotal-only 不可变 design quote、cart/cart_items；运费、税额和总额只在 T05 的 checkout quote 聚合，所有写入口校验所属用户。
 - [ ] 运行模块单元测试、PostgreSQL 集成测试和 OpenAPI 契约测试，预期通过。
 - [ ] 提交：`feat(commerce): add catalog design quote and cart`。
 
@@ -130,8 +130,8 @@ app/admin/                         # 现有 Web 中的运营后台页面
 
 **文件：** 创建 `backend/internal/order/*`、`backend/internal/payment/stripe.go`、`backend/internal/payment/webhook_test.go`、`backend/internal/fulfillment/*`、订单/库存/地址/物流/支付迁移、Stripe 事件夹具。
 
-- [ ] 先写失败测试：重复 Webhook 仅产生一笔订单变更；付款成功后库存扣减一次；付款失败与过期预占释放库存。
-- [ ] 先写失败测试：美国地址的 Stripe Tax 金额写入订单快照；无地址不能创建 PaymentIntent；发货后顾客只能读取自己的 carrier/tracking number；退款必须显式选择库存回补策略。
+- [ ] 先写失败测试：重复 Webhook 仅产生一笔订单变更；付款成功后库存扣减一次；`payment_intent.payment_failed` 保留订单与预占以允许换卡重试；只有 PaymentIntent 取消与预占过期释放库存；Worker 启动即执行一次并随后每分钟执行 `RunExpiryOnce(ctx)`，重启后不遗留过期预占。
+- [ ] 先写失败测试：美国地址的 Stripe Tax 金额写入订单快照；无地址不能创建 PaymentIntent；发货后顾客只能读取自己的 carrier/tracking number；退款必须显式选择库存回补策略，且 `pending_payment`、`cancelled`、`refunded` 订单退款均返回 `INVALID_STATE` 且没有 provider、库存或 Tax 副作用。
 - [ ] 实现数据库事务：创建 `shipping_addresses`、`pending_payment` 订单、库存预占、税额快照、PaymentIntent 记录；只由签名校验通过的 Webhook 迁移订单状态。
 - [ ] 为创建 PaymentIntent、退款和管理状态修改实现 `Idempotency-Key` 存储与重放结果。
 - [ ] 使用 Stripe 测试模式与签名夹具运行成功/失败/重复/乱序回放；运行全量集成测试。
@@ -146,7 +146,7 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 先测试：订单付款事务提交后恰有一个 outbox 任务；事务回滚后无任务；失败任务按退避策略重试。
 - [ ] 实现 `FOR UPDATE SKIP LOCKED` 领取、锁租约、有限重试和死信状态；Worker 不监听公网端口。
 - [ ] 实现 Resend 邮件、Expo token 登记/Push、R2 签名上传与 HEAD 完成确认；夹具验证外部 provider 失败不回滚已支付订单，未确认或非本人文件不能绑定商品。
-- [ ] 实现运营商品/库存/订单/运费操作与管理员审计日志；改价必须以单一事务关闭旧价格区间并创建新价格，运费必须原子替换唯一有效记录；实现受角色保护的 Web 管理页面，用生成的 OpenAPI client 管理商品图片、商品、运费、录入发货信息、退款并查看审计记录。
+- [ ] 实现运营商品/库存/订单/运费操作与管理员审计日志；审计快照只保存脱敏白名单字段，`/admin/audit-logs` 仅 admin 可读并验证敏感字段不返回；改价必须以单一事务关闭旧价格区间并创建新价格，运费必须原子替换唯一有效记录；实现受角色保护的 Web 管理页面，用生成的 OpenAPI client 管理商品图片、商品、运费、录入发货信息、退款并查看审计记录。
 - [ ] 运行 Worker 集成测试和管理权限测试，预期通过。
 - [ ] 提交：`feat(operations): add outbox notifications storage and admin APIs`。
 
@@ -159,7 +159,7 @@ app/admin/                         # 现有 Web 中的运营后台页面
 - [ ] 先写 App 层测试：未登录进入保存/结账跳登录；报价错误显示服务端 message；重复点击结账复用 idempotency key。
 - [ ] 实现 Clerk 原生 Apple/Google 登录、设计器数据同步、购物袋、Stripe PaymentSheet、订单页和 Push token 注册。
 - [ ] 使用同一 OpenAPI client 接入 Web 的设计保存与购物袋，保留现有展示布局和本地预览交互；将社区“复刻灵感”明确保留为本地演示数据，隐藏“发布/点赞”入口，直到另有社区规格，禁止显示不可用的持久化承诺。
-- [ ] 在 iOS 与 Android 模拟器/真机分别完成登录、保存、测试支付和订单刷新；记录截图及失败日志。
+- [ ] 在 iOS 与 Android development/preview 真机构建分别完成登录、保存、测试支付、订单刷新和 Push 收件确认；模拟器仅可用于开发调试，不得作为验收证据；记录非敏感截图及失败日志。
 - [ ] 提交：`feat(app): connect mobile and web commerce flows`。
 
 ### 阶段 T08：部署、备份、观测与最终验收

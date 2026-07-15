@@ -15,7 +15,7 @@
 | shipping_addresses | `user_id fk`、`recipient_name`、`line1`、`city`、`state`、`postal_code`、`country=US`、`phone` | 地址；订单复制为快照 |
 | shipping_rates | `name`、`amount_cents >= 0`、`active boolean`、`country=US` | 受审计的单一有效国内运费；bootstrap 建立首条记录，管理 API 原子替换 |
 | orders | `user_id fk`、`status`、`currency`、`subtotal_cents`、`shipping_cents`、`tax_cents`、`total_cents`、`address_snapshot jsonb` | 成交事实；金额和地址永不回写 |
-| order_items | `order_id fk`、`stone_snapshot jsonb`、`quantity`、`unit_price_cents` | 成交项目快照 |
+| order_items | `order_id fk`、`stone_id fk`、下单时不可变 `inventory_mode`、`stone_snapshot jsonb`、`quantity`、`unit_price_cents` | 成交项目与退款库存策略快照 |
 | inventory_reservations | `unique(order_id, stone_id)`、`stone_id`、`quantity`、`status`、`expires_at`、`released_at` | 付款前库存预占；一笔订单可占用多种水晶 |
 | payment_attempts | `order_id`、`stripe_payment_intent_id unique`、`status` | 支付尝试 |
 | idempotency_records | `unique(user_id, route, idempotency_key)`、`request_hash`、`response_status`、`response_body` | 所有用户写请求的安全重放 |

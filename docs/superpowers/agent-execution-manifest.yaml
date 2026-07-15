@@ -29,79 +29,79 @@ execution_rules:
   unit_of_execution: execution_units.yaml.units
 tasks:
   - id: T00
-    title: External dependency and native login readiness
+    title: External dependency and Expo readiness
     status: planned
     depends_on: []
-    plan_section: "任务 T00：外部依赖与原生登录探针"
-    required_evidence: [provider_inventory, expo_identifiers, ios_login_probe, android_login_probe]
-    evidence_from_units: {provider_inventory: U002, expo_identifiers: U001, ios_login_probe: U003, android_login_probe: U003}
+    plan_section: "阶段 T00：外部依赖与 Expo 标识"
+    required_evidence: [provider_inventory, expo_identifiers, mobile_typecheck]
+    evidence_from_units: {provider_inventory: U002, expo_identifiers: U001, mobile_typecheck: U001}
   - id: T01
     title: Go API and Compose baseline
     status: planned
     depends_on: []
-    plan_section: "任务 T01：建立可重复的后端骨架"
-    required_evidence: [healthz_red, healthz_green, compose_smoke]
-    evidence_from_units: {healthz_red: U004, healthz_green: U004, compose_smoke: U005}
+    plan_section: "阶段 T01：建立可重复的后端骨架"
+    required_evidence: [healthz_red, healthz_green, compose_smoke, error_envelope]
+    evidence_from_units: {healthz_red: U004, healthz_green: U004, compose_smoke: U005, error_envelope: U006}
   - id: T02
     title: PostgreSQL schema and generated queries
     depends_on: [T01]
     status: planned
-    plan_section: "任务 T02：建立数据库迁移、查询和测试数据库"
-    required_evidence: [migration_red, migration_green, transaction_rollback, admin_bootstrap, initial_shipping_rate]
-    evidence_from_units: {migration_red: U007, migration_green: U007, transaction_rollback: U008, admin_bootstrap: U008A, initial_shipping_rate: U008A}
+    plan_section: "阶段 T02：建立数据库迁移、查询和测试数据库"
+    required_evidence: [migration_red, migration_green, transaction_rollback, schema_constraints, uuidv7_public_ids, admin_bootstrap, initial_shipping_rate, initial_catalog]
+    evidence_from_units: {migration_red: U007, migration_green: U007, transaction_rollback: U008, schema_constraints: U009, uuidv7_public_ids: U009, admin_bootstrap: U008A, initial_shipping_rate: U008A, initial_catalog: U008A}
   - id: T03
     title: Authentication and API contract
     depends_on: [T02]
     status: planned
-    plan_section: "任务 T03：认证、权限与 OpenAPI 契约"
-    required_evidence: [jwt_red, jwt_green, contract_generation]
-    evidence_from_units: {jwt_red: U011, jwt_green: U011, contract_generation: U010}
+    plan_section: "阶段 T03：认证、权限与 OpenAPI 契约"
+    required_evidence: [contract_generation, contract_reproducibility, mock_replay, jwt_red, jwt_green, local_user_upsert, role_enforcement]
+    evidence_from_units: {contract_generation: U010, contract_reproducibility: U010, mock_replay: U010, jwt_red: U011, jwt_green: U011, local_user_upsert: U011, role_enforcement: U012}
   - id: T04
     title: Catalog design quote and cart
     depends_on: [T03]
     status: planned
-    plan_section: "任务 T04：商品、设计、报价与购物袋"
-    required_evidence: [quote_rules, ownership, quote_snapshot, multi_quote_cart, design_persistence]
-    evidence_from_units: {quote_rules: U015, ownership: U016, quote_snapshot: U015, multi_quote_cart: U016, design_persistence: U014}
+    plan_section: "阶段 T04：商品、设计、报价与购物袋"
+    required_evidence: [catalog_rule, design_limits, design_persistence, quote_rules, quote_snapshot, ownership, multi_quote_cart]
+    evidence_from_units: {catalog_rule: U013, design_limits: U014, design_persistence: U014, quote_rules: U015, quote_snapshot: U015, ownership: U016, multi_quote_cart: U016}
   - id: T05
     title: Checkout inventory and payment webhooks
     depends_on: [T04]
     status: planned
-    plan_section: "任务 T05：支付、库存、订单、税费与 Webhook"
-    required_evidence: [webhook_duplicate, webhook_transaction_retry, inventory_release, payment_success, tax_snapshot, stripe_tax_lifecycle, tax_refund, refund_provider_idempotency, shipment_visibility]
-    evidence_from_units: {webhook_duplicate: U019, webhook_transaction_retry: U019, inventory_release: U020, payment_success: U019, tax_snapshot: U021, stripe_tax_lifecycle: U018, tax_refund: U021, refund_provider_idempotency: U021, shipment_visibility: U021}
+    plan_section: "阶段 T05：支付、库存、订单、税费与 Webhook"
+    required_evidence: [inventory_race, shipping_address_saved, checkout_idempotency, checkout_reprice, native_attestation, native_order_association, stripe_tax_lifecycle, webhook_duplicate, payment_success, payment_failure, webhook_transaction_retry, inventory_release, webhook_out_of_order, expiry_worker_schedule, tax_snapshot, tax_refund, shipment_visibility, refund_policy, refund_limit, refund_provider_idempotency, refund_state_guard, refund_reconciliation, refund_webhook_idempotency]
+    evidence_from_units: {inventory_race: U017, shipping_address_saved: U017A, checkout_idempotency: U018, checkout_reprice: U018, native_attestation: U018, native_order_association: U018, stripe_tax_lifecycle: U018, webhook_duplicate: U019, payment_success: U019, payment_failure: U019, webhook_transaction_retry: U019, inventory_release: U020, webhook_out_of_order: U020, expiry_worker_schedule: U020, tax_snapshot: U021, tax_refund: U021, shipment_visibility: U021, refund_policy: U021, refund_limit: U021, refund_provider_idempotency: U021, refund_state_guard: U021, refund_reconciliation: U021, refund_webhook_idempotency: U021}
   - id: T06
     title: Worker notifications storage and admin APIs
     depends_on: [T05]
     status: planned
-    plan_section: "任务 T06：Outbox、通知、图片与管理操作"
-    required_evidence: [outbox_atomicity, storage_push, upload_binding, worker_retry, notification_delivery, admin_audit, role_management, order_state_transition, price_history, shipping_rate_atomicity]
-    evidence_from_units: {outbox_atomicity: U022, storage_push: U022A, upload_binding: U024, worker_retry: U023, notification_delivery: U023, admin_audit: U024, role_management: U024, order_state_transition: U024, price_history: U024, shipping_rate_atomicity: U024}
+    plan_section: "阶段 T06：Outbox、通知、图片与管理操作"
+    required_evidence: [outbox_atomicity, storage_push, worker_retry, notification_delivery, refund_reconciliation_schedule, admin_audit, audit_redaction, admin_authorization, upload_binding, role_management, order_state_transition, price_history, shipping_rate_atomicity]
+    evidence_from_units: {outbox_atomicity: U022, storage_push: U022A, worker_retry: U023, notification_delivery: U023, refund_reconciliation_schedule: U023, admin_audit: U024, audit_redaction: U024, admin_authorization: U024, upload_binding: U024, role_management: U024, order_state_transition: U024, price_history: U024, shipping_rate_atomicity: U024}
   - id: T07
     title: Mobile and Web integration
     depends_on: [T00, T06]
     status: planned
-    plan_section: "任务 T07：Expo App 与现有 Web 联调"
-    required_evidence: [ios_flow, android_flow, native_build_artifacts, native_online_verification, web_flow, web_tests]
-    evidence_from_units: {ios_flow: U026, android_flow: U026, native_build_artifacts: U026, native_online_verification: U026, web_flow: U027, web_tests: U027}
+    plan_section: "阶段 T07：Expo App 与现有 Web 联调"
+    required_evidence: [ios_login_probe, android_login_probe, mobile_auth_design, clerk_dependency_lock, mobile_attestation, mobile_checkout, stripe_dependency_lock, notification_dependency_lock, push_token_registration, ios_flow, android_flow, native_build_artifacts, native_online_verification, web_flow, web_tests]
+    evidence_from_units: {ios_login_probe: U003, android_login_probe: U003, mobile_auth_design: U025, clerk_dependency_lock: U025, mobile_attestation: U026, mobile_checkout: U026, stripe_dependency_lock: U026, notification_dependency_lock: U026, push_token_registration: U026, ios_flow: U026, android_flow: U026, native_build_artifacts: U026, native_online_verification: U026, web_flow: U027, web_tests: U027}
   - id: T08
     title: Production-like deployment and recovery
     depends_on: [T07]
     status: planned
-    plan_section: "任务 T08：部署、备份、观测与最终验收"
-    required_evidence: [compose_clean_boot, backup_restore, backup_integrity, webhook_replay, notification_end_to_end, container_restart_recovery, observability_alerts]
-    evidence_from_units: {compose_clean_boot: U028, backup_restore: U028, backup_integrity: U028, webhook_replay: U030, notification_end_to_end: U030, container_restart_recovery: U030, observability_alerts: U030}
+    plan_section: "阶段 T08：部署、备份、观测与最终验收"
+    required_evidence: [compose_clean_boot, backup_restore, backup_integrity, audit_log_retention, webhook_replay, notification_end_to_end, observability_fault_injection, container_restart_recovery, observability_alerts, ci_gate, go_test_all_passes, integration_tests_pass, authorization_audit, runbooks, incident_runbook, manifest_validator, release_evidence_aggregation]
+    evidence_from_units: {compose_clean_boot: U028, backup_restore: U028, backup_integrity: U028, audit_log_retention: U028, webhook_replay: U028, notification_end_to_end: U028, observability_fault_injection: U028, container_restart_recovery: U028, observability_alerts: U028, ci_gate: U029, go_test_all_passes: U029, integration_tests_pass: U029, authorization_audit: U029, runbooks: U029, incident_runbook: U029, manifest_validator: U030, release_evidence_aggregation: U030}
 release_gate:
   all_tasks_complete: []
   openapi_generated_client_clean: ['U010:contract_reproducibility']
-  go_test_all_passes: ['U030:go_test_all_passes']
-  integration_tests_pass: ['U030:integration_tests_pass']
-  stripe_success_failure_duplicate_out_of_order_verified: ['U019:webhook_duplicate', 'U020:webhook_out_of_order']
+  go_test_all_passes: ['U029:go_test_all_passes']
+  integration_tests_pass: ['U029:integration_tests_pass']
+  stripe_success_failure_duplicate_out_of_order_verified: ['U019:payment_success', 'U019:payment_failure', 'U019:webhook_duplicate', 'U020:webhook_out_of_order']
   ios_and_android_real_device_evidence: ['U026:ios_flow', 'U026:android_flow', 'U026:native_build_artifacts']
-  notification_delivery_end_to_end: ['U030:notification_end_to_end']
-  container_restart_recovery_passes: ['U030:container_restart_recovery']
-  observability_alerts_pass: ['U030:observability_alerts']
+  notification_delivery_end_to_end: ['U028:notification_end_to_end']
+  container_restart_recovery_passes: ['U028:container_restart_recovery']
+  observability_alerts_pass: ['U028:observability_alerts']
   compose_clean_boot_passes: ['U028:compose_clean_boot']
   backup_restore_passes: ['U028:backup_restore']
-  no_unapproved_production_action: ['U030:authorization_audit']
+  no_unapproved_production_action: ['U029:authorization_audit']
   manifest_validator_passes: ['U030:manifest_validator']

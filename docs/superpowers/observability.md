@@ -4,7 +4,7 @@
 
 API 与 Worker 必须向标准输出写单行 JSON。公共字段为 `timestamp`、`level`、`service`、`environment`、`request_id`、`trace_id`、`operation`、`duration_ms`、`outcome`、`error_code`。HTTP 日志还要记录 `method`、路由模板、状态码；Worker 日志还要记录 `job_id`、`topic`、`attempt`；provider 日志只记录 provider、外部对象的非敏感 ID 和结果。
 
-禁止记录 Bearer token、Cookie、Stripe `client_secret`、Webhook 原始负载、Push token、完整地址、电话、邮箱正文、上传 URL 和任何凭据。地址只允许记录国家、州和不可逆哈希；用户只记录公开 UUID。API 必须接受或生成 `request_id`，写入响应 Envelope，并将同一 `trace_id` 传入数据库事务、outbox payload 和 Worker 日志。
+禁止记录 Bearer token、Cookie、Stripe `client_secret`、Webhook 原始负载、Push token、完整地址、电话、邮箱正文、上传 URL 和任何凭据。地址只允许记录国家、州和不可逆哈希；用户只记录公开 UUID。`audit_logs.before/after` 同样不得保存收件人、地址、邮编、电话、邮箱、token、client secret 或预签名 URL，只能保存脱敏的白名单业务字段；审计列表仅 admin 可读，默认保留 90 天后由 T08 清理任务删除。API 必须接受或生成 `request_id`，写入响应 Envelope，并将同一 `trace_id` 传入数据库事务、outbox payload 和 Worker 日志。
 
 ## 健康检查
 
