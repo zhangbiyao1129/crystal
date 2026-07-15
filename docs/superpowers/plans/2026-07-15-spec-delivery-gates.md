@@ -161,7 +161,7 @@ SQL 定义 `audit_snapshot_is_safe(jsonb)`：仅允许对象型 JSON，递归拒
 
 - [ ] **步骤 1：编写失败测试**
 
-为 validator 新增 Minitest：用临时 evidence 写入 `## Green 与回归` 和伪造 `退出码：0`，但 machine result 文件缺失或其 `command_sha256` 不匹配，预期 validator 非零；为真实绿测创建临时 result JSON（`unit_id`、`green_command`、`command_sha256`、`exit_code: 0`、`executed_at_utc`）后预期通过。测试调用 validator 时设置仅临时 fixture 的 manifest 与 `AURA_SKIP_GREEN_REPLAY=1`，只隔离证据结构校验。
+为 validator 新增 Minitest：用临时 evidence 写入 `## Green 与回归` 和伪造 `退出码：0`，但 machine result 文件缺失或其 `command_sha256` 不匹配，预期 validator 非零；为真实绿测创建临时 result JSON（`unit_id`、`green_command`、`command_sha256`、`exit_code: 0`、`executed_at_utc`）后预期通过。测试在 `Dir.mktmpdir` 内建立独立 git 仓库夹具（含 validator、manifest、execution-units、plan 与最小 openapi），通过 `AURA_VALIDATION_BASE` 指向夹具基线提交隔离证据结构与重放校验。
 
 ```ruby
 result = { unit_id: "U001", green_command: "ruby -e 'exit 0'", command_sha256: Digest::SHA256.hexdigest("ruby -e 'exit 0'"), exit_code: 0, executed_at_utc: "2026-07-15T00:00:00Z" }
@@ -176,7 +176,7 @@ File.write(result_path, JSON.generate(result))
 
 - [ ] **步骤 3：实施可重放 Green 门禁**
 
-在 validator 增加 `validate_green_result!`：读取 `docs/evidence/results/<unit-id>.json`，校验 JSON 完整字段、unit ID、Green 命令原文、SHA-256、UTC ISO-8601 时间和零退出码；默认用 `Open3.capture3("bash", "-lc", green_command)` 实际重放 Green 命令，非零即拒绝 complete/release。`AURA_SKIP_GREEN_REPLAY=1` 只允许 Minitest 临时 fixture 使用，且生产 manifest 不得设置该变量；此环境变量不写入规格的执行命令。对 U026 的外部环境命令，保留专用在线校验器：缺失授权变量必须 `blocked_external`，不得伪造 complete。
+在 validator 增加 `validate_green_result!`：读取 `docs/evidence/results/<unit-id>.json`，校验 JSON 完整字段、unit ID、Green 命令原文、SHA-256、UTC ISO-8601 时间和零退出码；再由 `replay_green_at_commit!` 在 `implementation_commit` 的 detached `git worktree` 中实际重放该 unit 的 Green 命令，非零即拒绝 complete/release。重放在独立检出中进行，任何路径都无法跳过；缺失结果文件或字段不匹配即失败。对 U026 的外部环境命令，保留专用在线校验器：缺失授权变量必须 `blocked_external`，不得伪造 complete。
 
 模板新增机器结果文件字段和内容要求，说明由 runner 生成、不得手写；将固定的 Green command 原样写入 `green_command`。执行台账为每个 unit 增加 `green_result: docs/evidence/results/<unit-id>.json`，并把该路径加入 validator whitelist。release 校验对所有 complete unit 重放其命令，并要求对应结果存在。
 
