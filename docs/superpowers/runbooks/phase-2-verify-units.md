@@ -21,6 +21,48 @@
 - **依赖 docker compose 的 unit**（U005 起需内部 PostgreSQL）：在 ThinkPad 用内部 postgres 容器，随 `COMPOSE_PROJECT_NAME` 隔离，用后 `docker compose down -v --remove-orphans` 清理（见对应 unit 的 red_command，多数已内置 EXIT trap 清理）。
 - **外部联调 unit**：`U003`（iOS/Android provider 登录探针）、`U026`（原生真机 attestation/支付/推送流程 + 在线校验）。无凭据环境无法完成。标 `blocked_external`，在 ledger 补齐 `blocker / needed_from_user / offline_work_remaining` 三字段，不伪造 complete。
 
+## 机器结果 JSON schema
+
+evidence 提交须写 `docs/evidence/results/<unit-id>.json`，由工具生成（`ruby -rjson`，值经环境变量传入，不手拼 shell 引号）。validator 的 `validate_green_result!` 校验以下 14 个必填字段，缺一即拒：
+
+| 字段 | 含义 | 约束 |
+|---|---|---|
+| `unit_id` | 单元 ID | 等于该 unit 的 id |
+| `red_command` | 红测命令原文 | 等于台账 `red_command`，非空 |
+| `red_exit_code` | 红测退出码 | 整数且 ≠ 0 |
+| `red_assertion` | 红测关键失败输出片段 | 非空，重放时须在输出中出现 |
+| `green_command` | 绿测命令原文 | 等于台账 `green` |
+| `command_sha256` | green 命令的 SHA-256 | `Digest::SHA256.hexdigest(green_command)` |
+| `tested_commit` | 被测提交 | 等于该 unit 的 `implementation_commit` |
+| `exit_code` | 绿测退出码 | 必须为 `0` |
+| `executed_at_utc` | 执行时间 | UTC ISO-8601，形如 `2026-07-16T00:00:00Z` |
+| `executor_id` | 执行者身份 | 等于 impl 提交的 git author email |
+| `reviewer_id` | 复核者身份 | 非空，且 ≠ `executor_id` |
+| `reviewer_command` | 复核所用命令 | 等于 `green_command` |
+| `reviewer_result` | 复核结论 | 必须为 `"PASS"` |
+| `reviewer_commit` | 复核提交 SHA | 40 位十六进制，是 impl 后代、evidence 祖先，其 git author = `reviewer_id` |
+
+最小样例：
+
+```json
+{
+  "unit_id": "U004",
+  "red_command": "cd backend && go test ./internal/platform/httpx -run '^TestHealthz$'",
+  "red_exit_code": 1,
+  "red_assertion": "go: go.mod file not found",
+  "green_command": "cd backend && go test ./internal/platform/httpx -run '^TestHealthz$'",
+  "command_sha256": "<green_command 的 sha256>",
+  "tested_commit": "<implementation_commit SHA>",
+  "exit_code": 0,
+  "executed_at_utc": "2026-07-16T00:00:00Z",
+  "executor_id": "executor@example.invalid",
+  "reviewer_id": "reviewer@example.invalid",
+  "reviewer_command": "cd backend && go test ./internal/platform/httpx -run '^TestHealthz$'",
+  "reviewer_result": "PASS",
+  "reviewer_commit": "<reviewer 提交 SHA>"
+}
+```
+
 ## 每 unit 出口条件
 
 - unit status = `complete`（validator EXIT=0）或 `blocked_external`（三字段齐全）。
