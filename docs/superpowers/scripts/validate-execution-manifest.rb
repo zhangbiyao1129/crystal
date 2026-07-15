@@ -3,8 +3,14 @@ require "yaml"
 require "pathname"
 
 manifest_path = Pathname.new(ARGV.fetch(0)).realpath
+repo = manifest_path.dirname.join("..", "..").cleanpath
+unique_keys = repo.join("docs/superpowers/scripts/validate-yaml-unique-keys.rb")
+raise "strict YAML key validator missing: #{unique_keys}" unless unique_keys.file?
+raise "duplicate YAML key detected" unless system("ruby", unique_keys.to_s, manifest_path.to_s, manifest_path.dirname.join("execution-units.yaml").to_s, repo.join("docs/superpowers/contracts/openapi.yaml").to_s)
 manifest = YAML.load_file(manifest_path)
-baseline_text = `git -C #{manifest_path.dirname.join('..', '..').cleanpath} show HEAD:#{manifest_path.relative_path_from(manifest_path.dirname.join('..', '..').cleanpath)} 2>/dev/null`
+repo = manifest_path.dirname.join("..", "..").cleanpath
+base_ref = ENV.fetch("AURA_VALIDATION_BASE", "HEAD^")
+baseline_text = `git -C #{repo} show #{base_ref}:#{manifest_path.relative_path_from(repo)} 2>/dev/null`
 baseline = baseline_text.empty? ? nil : YAML.safe_load(baseline_text)
 allowed_transitions = {
   "planned" => ["planned", "active"],
@@ -60,7 +66,7 @@ units_path = manifest_path.dirname.join("execution-units.yaml")
 raise "execution unit ledger missing: #{units_path}" unless units_path.file?
 units = YAML.load_file(units_path).fetch("units")
 baseline_units_path = manifest_path.dirname.join("execution-units.yaml")
-baseline_units_text = `git -C #{manifest_path.dirname.join('..', '..').cleanpath} show HEAD:#{baseline_units_path.relative_path_from(manifest_path.dirname.join('..', '..').cleanpath)} 2>/dev/null`
+baseline_units_text = `git -C #{repo} show #{base_ref}:#{baseline_units_path.relative_path_from(repo)} 2>/dev/null`
 baseline_units = baseline_units_text.empty? ? nil : YAML.safe_load(baseline_units_text).fetch("units")
 unit_ids = units.map { |unit| unit.fetch("id") }
 raise "duplicate execution unit id" unless unit_ids.uniq.length == unit_ids.length
@@ -93,25 +99,59 @@ units.each do |unit|
       repo = manifest_path.dirname.join("..", "..").cleanpath.to_s
       raise "#{id} implementation_commit must strictly follow active_from_commit" if sha == implementation_commit
       raise "#{id} implementation_commit precedes active_from_commit" unless system("git", "-C", repo, "merge-base", "--is-ancestor", sha, implementation_commit, out: File::NULL, err: File::NULL)
-      raise "#{id} implementation_commit is not reachable from HEAD" unless system("git", "-C", repo, "merge-base", "--is-ancestor", implementation_commit, "HEAD", out: File::NULL, err: File::NULL)
+      completion_commit = unit.fetch("completion_commit")
+      evidence_commit = unit.fetch("evidence_commit")
+      [completion_commit, evidence_commit].each do |commit|
+        raise "#{id} commit is not a commit SHA" unless commit.match?(/\A[0-9a-f]{40}\z/)
+        raise "#{id} commit does not exist" unless system("git", "-C", repo, "cat-file", "-e", "#{commit}^{commit}", out: File::NULL, err: File::NULL)
+      end
+      raise "#{id} evidence_commit precedes implementation_commit" unless system("git", "-C", repo, "merge-base", "--is-ancestor", implementation_commit, evidence_commit, out: File::NULL, err: File::NULL)
+      raise "#{id} completion_commit precedes evidence_commit" unless system("git", "-C", repo, "merge-base", "--is-ancestor", evidence_commit, completion_commit, out: File::NULL, err: File::NULL)
+      parent = `git -C #{repo} rev-parse #{completion_commit}^ 2>/dev/null`.strip
+      raise "#{id} completion_commit parent must equal evidence_commit" unless parent == evidence_commit
+      raise "#{id} completion_commit is not reachable from HEAD" unless system("git", "-C", repo, "merge-base", "--is-ancestor", completion_commit, "HEAD", out: File::NULL, err: File::NULL)
     end
   end
   if status == "blocked_external"
     %w[blocker needed_from_user offline_work_remaining].each { |field| raise "#{id} missing #{field}" if unit[field].to_s.strip.empty? }
   end
   next unless status == "complete"
-  complete_evidence!(manifest_path.dirname.join("..", "evidence", "#{id}.md").cleanpath, id, unit.fetch("evidence"))
+  evidence_path = manifest_path.dirname.join("..", "evidence", "#{id}.md").cleanpath
+  complete_evidence!(evidence_path, id, unit.fetch("evidence"))
+  native_validators = case id
+                      when "U003" then [manifest_path.dirname.join("scripts", "validate-native-probe.rb")]
+                      when "U026" then [manifest_path.dirname.join("scripts", "validate-native-flow.rb"), manifest_path.dirname.join("scripts", "validate-native-online.rb")]
+                      else []
+                      end
+  native_validators.each do |native_validator|
+    raise "#{id} native validator missing: #{native_validator}" unless native_validator.file?
+    raise "#{id} native evidence validation failed" unless system("ruby", native_validator.to_s, evidence_path.to_s)
+  end
 end
 active_units = units.select { |unit| unit.fetch("status") == "active" }
+active_tasks = tasks.select { |task| task.fetch("status") == "active" }
 raise "more than one active execution unit" if active_units.length > 1
-raise "more than one active phase" if tasks.count { |task| task.fetch("status") == "active" } > 1
+raise "more than one active phase" if active_tasks.length > 1
+if active_units.any?
+  active_unit = active_units.first
+  raise "#{active_unit.fetch("id")} is active while phase #{active_unit.fetch("phase")} is not active" unless active_tasks.length == 1 && active_tasks.first.fetch("id") == active_unit.fetch("phase")
+end
+if active_tasks.any?
+  active_task = active_tasks.first
+  raise "#{active_task.fetch("id")} is active without exactly one active execution unit" unless active_units.length == 1 && active_units.first.fetch("phase") == active_task.fetch("id")
+end
 units.select { |unit| %w[active complete].include?(unit.fetch("status")) }.each do |active|
   allowed_files = active.fetch("files") + [manifest_path.dirname.join("execution-units.yaml").relative_path_from(manifest_path.dirname.join("..", "..")).to_s]
   allowed_files += ["docs/evidence/#{active.fetch("id")}.md", "docs/evidence/#{active.fetch("phase")}.md", "docs/superpowers/agent-execution-manifest.yaml"]
-  range_end = active.fetch("status") == "complete" ? active.fetch("implementation_commit") : nil
-  range = range_end ? "#{active.fetch("active_from_commit")}..#{range_end}" : active.fetch("active_from_commit")
+  range = active.fetch("status") == "complete" ? "#{active.fetch("active_from_commit")}..#{active.fetch("completion_commit")}" : active.fetch("active_from_commit")
   changed_files = `git -C #{manifest_path.dirname.join('..', '..').cleanpath} diff #{range} --name-only`.lines.map(&:strip).reject(&:empty?)
-  unexpected = changed_files.reject { |file| allowed_files.any? { |allowed_file| file == allowed_file || file.start_with?("#{allowed_file}/") } }
+  unexpected = changed_files.reject do |file|
+    allowed_files.any? do |allowed_file|
+      basename = File.basename(allowed_file)
+      directory = allowed_file.end_with?("/") || (File.extname(allowed_file).empty? && !%w[Dockerfile Caddyfile].include?(basename))
+      file == allowed_file || (directory && file.start_with?("#{allowed_file.delete_suffix("/")}/"))
+    end
+  end
   raise "#{active.fetch("id")} changed files outside whitelist: #{unexpected.join(', ')}" unless unexpected.empty?
 end
 tasks.each do |task|

@@ -14,4 +14,4 @@
 | Web 管理端 | `/admin/users` | 用户、角色变更和审计记录列表 | 仅 admin 可访问；角色变更有原因和审计；operator 无法升权 |
 | Web 管理端 | `/admin/shipping` | 当前美国运费、新名称/金额/原因和历史审计 | operator/admin 可原子替换；任何时刻仅一条 active US 费率；customer 为 403 |
 
-发布构建：`app.json` 固定 `ios.bundleIdentifier` 与 `android.package`；`eas.json` 必须定义 `development`、`preview`、`production` 三个 profile。App Store/Play 提交不是 T08 的自动行为，只有用户书面授权后才执行。
+发布构建：`app.json` 固定 `ios.bundleIdentifier` 与 `android.package`；`eas.json` 必须定义 `development`、`preview`、`production` 三个 profile。双端必须按 [eas-and-native-acceptance.md](eas-and-native-acceptance.md) 使用 development/preview 原生构建完成登录、PaymentSheet、订单刷新和 Push 验收；Expo Go 或 BLOCKED 文本不能通过 release gate。App Store/Play 提交不是 T08 的自动行为，只有用户书面授权后才执行。

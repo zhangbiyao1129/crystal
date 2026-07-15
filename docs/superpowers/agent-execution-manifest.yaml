@@ -6,6 +6,8 @@ toolchain: docs/superpowers/toolchain.md
 data_dictionary: docs/superpowers/data-dictionary.md
 api_contract: docs/superpowers/contracts/api-contract.md
 automation_contract: docs/superpowers/contracts/automation-contract.md
+observability_contract: docs/superpowers/observability.md
+native_acceptance_contract: docs/superpowers/eas-and-native-acceptance.md
 evidence_template: docs/superpowers/templates/evidence.md
 validator: docs/superpowers/scripts/validate-execution-manifest.rb
 execution_units: docs/superpowers/execution-units.yaml
@@ -59,15 +61,15 @@ tasks:
     depends_on: [T03]
     status: planned
     plan_section: "任务 T04：商品、设计、报价与购物袋"
-    required_evidence: [quote_rules, ownership, quote_snapshot]
-    evidence_from_units: {quote_rules: U015, ownership: U016, quote_snapshot: U015}
+    required_evidence: [quote_rules, ownership, quote_snapshot, multi_quote_cart, design_persistence]
+    evidence_from_units: {quote_rules: U015, ownership: U016, quote_snapshot: U015, multi_quote_cart: U016, design_persistence: U014}
   - id: T05
     title: Checkout inventory and payment webhooks
     depends_on: [T04]
     status: planned
     plan_section: "任务 T05：支付、库存、订单、税费与 Webhook"
-    required_evidence: [webhook_duplicate, inventory_release, payment_success, tax_snapshot, shipment_visibility]
-    evidence_from_units: {webhook_duplicate: U019, inventory_release: U020, payment_success: U019, tax_snapshot: U021, shipment_visibility: U021}
+    required_evidence: [webhook_duplicate, webhook_transaction_retry, inventory_release, payment_success, tax_snapshot, stripe_tax_lifecycle, tax_refund, refund_provider_idempotency, shipment_visibility]
+    evidence_from_units: {webhook_duplicate: U019, webhook_transaction_retry: U019, inventory_release: U020, payment_success: U019, tax_snapshot: U021, stripe_tax_lifecycle: U018, tax_refund: U021, refund_provider_idempotency: U021, shipment_visibility: U021}
   - id: T06
     title: Worker notifications storage and admin APIs
     depends_on: [T05]
@@ -80,22 +82,25 @@ tasks:
     depends_on: [T00, T06]
     status: planned
     plan_section: "任务 T07：Expo App 与现有 Web 联调"
-    required_evidence: [ios_flow, android_flow, web_flow]
-    evidence_from_units: {ios_flow: U026, android_flow: U026, web_flow: U027}
+    required_evidence: [ios_flow, android_flow, native_build_artifacts, native_online_verification, web_flow, web_tests]
+    evidence_from_units: {ios_flow: U026, android_flow: U026, native_build_artifacts: U026, native_online_verification: U026, web_flow: U027, web_tests: U027}
   - id: T08
     title: Production-like deployment and recovery
     depends_on: [T07]
     status: planned
     plan_section: "任务 T08：部署、备份、观测与最终验收"
-    required_evidence: [compose_clean_boot, backup_restore, backup_integrity, webhook_replay]
-    evidence_from_units: {compose_clean_boot: U028, backup_restore: U028, backup_integrity: U028, webhook_replay: U030}
+    required_evidence: [compose_clean_boot, backup_restore, backup_integrity, webhook_replay, notification_end_to_end, container_restart_recovery, observability_alerts]
+    evidence_from_units: {compose_clean_boot: U028, backup_restore: U028, backup_integrity: U028, webhook_replay: U030, notification_end_to_end: U030, container_restart_recovery: U030, observability_alerts: U030}
 release_gate:
   all_tasks_complete: []
   openapi_generated_client_clean: ['U010:contract_reproducibility']
   go_test_all_passes: ['U030:go_test_all_passes']
   integration_tests_pass: ['U030:integration_tests_pass']
   stripe_success_failure_duplicate_out_of_order_verified: ['U019:webhook_duplicate', 'U020:webhook_out_of_order']
-  ios_and_android_real_device_evidence: ['U026:ios_flow', 'U026:android_flow']
+  ios_and_android_real_device_evidence: ['U026:ios_flow', 'U026:android_flow', 'U026:native_build_artifacts']
+  notification_delivery_end_to_end: ['U030:notification_end_to_end']
+  container_restart_recovery_passes: ['U030:container_restart_recovery']
+  observability_alerts_pass: ['U030:observability_alerts']
   compose_clean_boot_passes: ['U028:compose_clean_boot']
   backup_restore_passes: ['U028:backup_restore']
   no_unapproved_production_action: ['U030:authorization_audit']

@@ -103,7 +103,7 @@ app/admin/                         # 现有 Web 中的运营后台页面
 
 执行 U010–U012。`openapi.yaml` 是来源，禁止由 Markdown 表格重新设计接口。
 
-**文件：** 创建 `backend/api/openapi.yaml`、`backend/internal/auth/verifier.go`、`backend/internal/auth/middleware.go`、`backend/internal/auth/middleware_test.go`、`apps/mobile/src/api/generated/`。
+**文件：** 创建 `backend/api/openapi.yaml`、`backend/internal/auth/verifier.go`、`backend/internal/auth/middleware.go`、`backend/internal/auth/middleware_test.go`、`apps/src/api/generated/`。
 
 - [ ] 先测试：缺少 Bearer token 返回 `UNAUTHENTICATED`；非管理员调用管理接口返回 `FORBIDDEN`；有效 Clerk JWT 建立本地用户。
 - [ ] 使用固定 JWKS 夹具运行测试，预期失败：middleware 不存在。

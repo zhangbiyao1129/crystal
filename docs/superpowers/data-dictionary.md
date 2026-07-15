@@ -10,7 +10,7 @@
 | inventory | `stone_id fk unique`、`on_hand integer >= 0`、`reserved integer >= 0`、`version integer` | 有限库存；可售量为 `on_hand-reserved` |
 | designs | `user_id fk`、`status draft/saved`、`bead_size_mm`、`wrist_cm` | 用户设计 |
 | design_items | `design_id fk`、`stone_id fk`、`position smallint check 1..3`、`unique(design_id, position)` | 最多三种水晶 |
-| quotes | `design_id fk`、`currency`、`subtotal_cents`、`shipping_cents`、`tax_cents`、`total_cents`、`expires_at` | 不可变报价快照 |
+| quotes | `kind design/checkout`；design quote 关联单个 design，checkout quote 保存 `cart_public_id`、全部来源 quote ID、购物袋哈希、聚合 item/address 快照、Stripe Tax calculation ID/税明细与 `expires_at` | 不可变报价快照；PaymentIntent 必须显式引用同一 checkout quote |
 | carts/cart_items | `cart.user_id unique`、`cart_item.quote_id` | 用户当前购物袋 |
 | shipping_addresses | `user_id fk`、`recipient_name`、`line1`、`city`、`state`、`postal_code`、`country=US`、`phone` | 地址；订单复制为快照 |
 | shipping_rates | `name`、`amount_cents >= 0`、`active boolean`、`country=US` | 受审计的单一有效国内运费；bootstrap 建立首条记录，管理 API 原子替换 |
@@ -21,7 +21,7 @@
 | idempotency_records | `unique(user_id, route, idempotency_key)`、`request_hash`、`response_status`、`response_body` | 所有用户写请求的安全重放 |
 | webhook_events | `provider=stripe`、`provider_event_id unique`、`received_at`、`processed_at` | Webhook 幂等 |
 | shipments | `order_id fk`、`carrier`、`tracking_number`、`shipped_at` | 人工履约录入 |
-| refunds | `order_id fk`、`amount_cents`、`restore_inventory boolean`、`reason` | 退款与库存回补决定 |
+| refunds | `order_id fk`、`amount_cents=orders.total_cents`、`restore_inventory boolean`、`reason`、Stripe refund/Tax refund ID | 首版仅一次全额退款；库存回补决定明确 |
 | uploaded_files | `user_id fk`、`object_key unique`、`content_type`、`content_length <= 10MiB`、`sha256`、`pending/uploaded/rejected`、`uploaded_at`、`expires_at` | R2 上传槽位；HEAD 校验后才可被商品引用 |
 | device_push_tokens | `user_id fk`、`token unique`、`platform ios/android`、`enabled` | Expo Push 设备登记与失效禁用 |
 | outbox_jobs | `topic`、`payload jsonb`、`status pending/leased/complete/dead`、`attempts`、`available_at` | 事务外通知 |

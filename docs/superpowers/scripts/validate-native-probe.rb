@@ -3,10 +3,21 @@
 path = ARGV.fetch(0)
 content = File.read(path)
 
-%w[iOS Android].each do |platform|
-  line = content.lines.find { |candidate| candidate.match?(/^- #{Regexp.escape(platform)}：(?:PASS|BLOCKED)；设备：.+；provider：.+$/) }
-  abort "#{platform} probe result is missing or malformed" unless line
-  abort "#{platform} probe must not contain credential-like text" if line.match?(/token|secret|password|sk_[A-Za-z0-9]/i)
+abort "native probe evidence must not contain credential-like text" if content.match?(/(?:access[_ -]?token|client[_ -]?secret|\bsecret\s*[:=]|password|Bearer\s+[A-Za-z0-9._-]+|sk_[A-Za-z0-9])/i)
+
+required = {
+  "iOS" => %w[Apple Google],
+  "Android" => %w[Google]
+}
+
+required.each do |platform, providers|
+  providers.each do |provider|
+    line = content.lines.find { |candidate| candidate.match?(/^- #{Regexp.escape(platform)}：PASS；设备：.+；provider：#{provider}；build_id：[A-Za-z0-9._-]+；channel：(?:development|preview)$/) }
+    abort "#{platform} #{provider} PASS probe result is missing or malformed" unless line
+  end
 end
+
+email_line = content.lines.find { |candidate| candidate.match?(/^- (?:iOS|Android)：PASS；设备：.+；provider：Email；build_id：[A-Za-z0-9._-]+；channel：(?:development|preview)$/) }
+abort "Email PASS probe result is missing or malformed" unless email_line
 
 puts "native probe evidence valid"
