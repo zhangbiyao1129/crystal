@@ -38,4 +38,12 @@ class ValidateProviderInventoryTest < Minitest::Test
   def test_rejects_credential_like_content
     run_inventory(complete_inventory + "password: example\n") { |_out, _err, status| refute status.success? }
   end
+
+  def test_rejects_credential_bearing_required_field
+    inventory = complete_inventory.sub("identifier：stripe-configured", "identifier：api_key=not-a-real-key")
+    run_inventory(inventory) do |_out, err, status|
+      refute status.success?
+      assert_includes err, "provider inventory contains credential-like text"
+    end
+  end
 end
