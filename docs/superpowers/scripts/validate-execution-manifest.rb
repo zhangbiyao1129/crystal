@@ -34,6 +34,9 @@ base_ref = ENV.fetch("AURA_VALIDATION_BASE", "HEAD^")
 raise "invalid validation base ref" unless base_ref.match?(/\A(?:HEAD(?:~\d+|\^)?|[0-9a-f]{7,40}|[A-Za-z0-9][A-Za-z0-9._\/-]*)\z/)
 baseline_stdout, _baseline_stderr, baseline_status = Open3.capture3("git", "-C", repo.to_s, "show", "#{base_ref}:#{manifest_path.relative_path_from(repo)}")
 baseline = baseline_status.success? ? YAML.safe_load(baseline_stdout) : nil
+raise "execution validation baseline manifest unavailable" unless baseline
+transition_stdout, _transition_stderr, transition_status = Open3.capture3("git", "-C", repo.to_s, "show", "HEAD^:#{manifest_path.relative_path_from(repo)}")
+transition_baseline = transition_status.success? ? YAML.safe_load(transition_stdout) : baseline
 allowed_transitions = {
   "planned" => ["planned", "active"],
   "active" => ["active", "blocked_external", "complete"],
@@ -178,6 +181,8 @@ tasks.each do |task|
   raise "#{task.fetch("id")} plan section missing: #{task.fetch("plan_section")}" unless plan_content.include?("### #{task.fetch("plan_section")}")
 end
 ids = tasks.map { |task| task.fetch("id") }
+transition_task_ids = transition_baseline.fetch("tasks").map { |task| task.fetch("id") }
+(transition_task_ids - ids).each { |id| raise "removes existing task #{id}" }
 raise "duplicate task id" unless ids.uniq.length == ids.length
 task_by_id = tasks.to_h { |task| [task.fetch("id"), task] }
 allowed = %w[planned active blocked_external complete]
@@ -185,7 +190,7 @@ tasks.each do |task|
   id = task.fetch("id")
   status = task.fetch("status")
   if baseline
-    old = baseline.fetch("tasks").find { |prior| prior.fetch("id") == id }
+    old = transition_baseline.fetch("tasks").find { |prior| prior.fetch("id") == id }
     raise "#{id} is missing from baseline manifest" unless old
     raise "illegal task status transition #{old.fetch("status")} -> #{status} for #{id}" unless allowed_transitions.fetch(old.fetch("status")).include?(status)
   end
@@ -209,14 +214,28 @@ if ARGV.include?("--release")
 end
 units_path = manifest_path.dirname.join("execution-units.yaml")
 raise "execution unit ledger missing: #{units_path}" unless units_path.file?
-units = YAML.load_file(units_path).fetch("units")
+units_ledger = YAML.load_file(units_path)
+always_allowed_files = units_ledger.fetch("always_allowed_files", [])
+units = units_ledger.fetch("units")
 baseline_units_path = manifest_path.dirname.join("execution-units.yaml")
 baseline_units_stdout, _baseline_units_stderr, baseline_units_status = Open3.capture3("git", "-C", repo.to_s, "show", "#{base_ref}:#{baseline_units_path.relative_path_from(repo)}")
-baseline_units = baseline_units_status.success? ? YAML.safe_load(baseline_units_stdout).fetch("units") : nil
+baseline_units_ledger = baseline_units_status.success? ? YAML.safe_load(baseline_units_stdout) : nil
+raise "execution validation baseline ledger unavailable" unless baseline_units_ledger
+baseline_units = baseline_units_ledger.fetch("units")
+baseline_always_allowed_files = baseline_units_ledger.fetch("always_allowed_files", [])
+transition_units_stdout, _transition_units_stderr, transition_units_status = Open3.capture3("git", "-C", repo.to_s, "show", "HEAD^:#{baseline_units_path.relative_path_from(repo)}")
+transition_units_ledger = transition_units_status.success? ? YAML.safe_load(transition_units_stdout) : baseline_units_ledger
+transition_units = transition_units_ledger.fetch("units")
+transition_always_allowed_files = transition_units_ledger.fetch("always_allowed_files", [])
 unit_ids = units.map { |unit| unit.fetch("id") }
+transition_unit_ids = transition_units.map { |unit| unit.fetch("id") }
+(transition_unit_ids - unit_ids).each { |id| raise "removes existing execution unit #{id}" }
 raise "duplicate execution unit id" unless unit_ids.uniq.length == unit_ids.length
 unit_by_id = units.to_h { |unit| [unit.fetch("id"), unit] }
-execution_started = units.any? { |unit| %w[active complete blocked_external].include?(unit.fetch("status")) }
+execution_started = (units + transition_units).any? { |unit| %w[active complete blocked_external].include?(unit.fetch("status")) }
+if execution_started
+  raise "changes frozen always_allowed_files" unless always_allowed_files == transition_always_allowed_files
+end
 if execution_started
   branch_stdout, branch_stderr, branch_status = Open3.capture3("git", "-C", repo.to_s, "branch", "--show-current")
   raise "cannot determine current branch: #{branch_stderr}" unless branch_status.success?
@@ -228,22 +247,26 @@ end
 units.each do |unit|
   id = unit.fetch("id")
   status = unit.fetch("status")
-  if baseline_units
-    old = baseline_units.find { |prior| prior.fetch("id") == id }
-    if old
-      if old.fetch("status") != "planned"
-        %w[id phase depends_on files red_files red red_command implement green evidence].each do |field|
-          raise "#{id} changes frozen execution contract field #{field}" unless unit.fetch(field) == old.fetch(field)
-        end
+  transition_old = transition_units.find { |prior| prior.fetch("id") == id }
+  anchor_old = baseline_units.find { |prior| prior.fetch("id") == id }
+  if transition_old
+    if transition_old.fetch("status") != "planned"
+      %w[id phase depends_on files red_files red red_command implement green evidence].each do |field|
+        raise "#{id} changes frozen execution contract field #{field}" unless unit.fetch(field) == transition_old.fetch(field)
       end
-      %w[active_from_commit red_commit implementation_commit evidence_commit].each do |field|
-        next if old[field].to_s.empty?
-        raise "#{id} changes frozen commit anchor #{field}" unless unit.fetch(field) == old.fetch(field)
-      end
-      raise "illegal unit status transition #{old.fetch("status")} -> #{status} for #{id}" unless allowed_transitions.fetch(old.fetch("status")).include?(status)
-    else
-      raise "#{id} is newly added but not planned" unless status == "planned"
     end
+    raise "illegal unit status transition #{transition_old.fetch("status")} -> #{status} for #{id}" unless allowed_transitions.fetch(transition_old.fetch("status")).include?(status)
+  else
+    raise "#{id} is newly added but not planned" unless status == "planned"
+  end
+  if transition_old
+    %w[active_from_commit red_commit implementation_commit].each do |field|
+      next if transition_old[field].to_s.empty?
+      raise "#{id} changes frozen commit anchor #{field}" unless unit.fetch(field) == transition_old.fetch(field)
+    end
+  end
+  if anchor_old && !anchor_old["evidence_commit"].to_s.empty?
+    raise "#{id} changes frozen commit anchor evidence_commit" unless unit.fetch("evidence_commit") == anchor_old.fetch("evidence_commit")
   end
   if %w[active complete].include?(status)
     contract_stdout, _contract_stderr, contract_status = Open3.capture3("git", "-C", repo.to_s, "show", "#{unit.fetch("active_from_commit")}:#{baseline_units_path.relative_path_from(Pathname.new(repo))}")
@@ -292,7 +315,9 @@ units.each do |unit|
       raise "#{id} evidence commit must use PENDING self-anchor sentinel" unless evidence_unit.fetch("evidence_commit") == "PENDING"
       evidence_diff_stdout, evidence_diff_stderr, evidence_diff_status = Open3.capture3("git", "-C", repo_path, "diff", "#{implementation_commit}..#{evidence_commit}", "--name-only")
       raise "#{id} evidence diff failed: #{evidence_diff_stderr}" unless evidence_diff_status.success?
-      allowed_evidence_files = ["docs/evidence/#{id}.md", "docs/evidence/#{unit.fetch("phase")}.md", "docs/evidence/results/#{id}.json", "docs/superpowers/execution-units.yaml", "docs/superpowers/agent-execution-manifest.yaml"]
+      allowed_evidence_files = always_allowed_files.map do |file|
+        file.sub("<unit-id>", id).sub("<phase-id>", unit.fetch("phase"))
+      end
       unexpected_evidence_files = evidence_diff_stdout.lines.map(&:strip).reject(&:empty?) - allowed_evidence_files
       raise "#{id} changes product files after implementation commit: #{unexpected_evidence_files.join(', ')}" unless unexpected_evidence_files.empty?
       attestation_commit = completion_attestation!(repo_path, evidence_commit, id)
@@ -352,8 +377,10 @@ if active_tasks.any?
   end
 end
 units.select { |unit| %w[active complete].include?(unit.fetch("status")) }.each do |active|
-  allowed_files = active.fetch("files") + active.fetch("red_files") + [manifest_path.dirname.join("execution-units.yaml").relative_path_from(manifest_path.dirname.join("..", "..")).to_s]
-  allowed_files += ["docs/evidence/#{active.fetch("id")}.md", "docs/evidence/#{active.fetch("phase")}.md", "docs/evidence/results/#{active.fetch("id")}.json", "docs/superpowers/agent-execution-manifest.yaml"]
+  unit_allowed_files = always_allowed_files.map do |file|
+    file.sub("<unit-id>", active.fetch("id")).sub("<phase-id>", active.fetch("phase"))
+  end
+  allowed_files = active.fetch("files") + active.fetch("red_files") + unit_allowed_files
   if active.fetch("status") == "complete"
     attestation_commit = completion_attestation!(manifest_path.dirname.join("..", "..").cleanpath.to_s, active.fetch("evidence_commit"), active.fetch("id"))
     range = "#{active.fetch("active_from_commit")}..#{attestation_commit}"

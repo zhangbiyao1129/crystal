@@ -17,10 +17,10 @@
 
 **修复（择一，进 Phase 2 前定）：**
 
-- **方案 A（推荐）：把 go.mod/go.sum 纳入全局允许清单。** 注意：经核实（2026-07-16），validator **不读取** `execution-units.yaml` 顶部的 `always_allowed_files` 字段——该字段目前是装饰性的，真正的共享文件白名单**硬编码在 validator 源码**中。因此方案 A 需两处一起改：
-  1. 在 `execution-units.yaml` 的 `always_allowed_files` 追加 `backend/go.mod`、`backend/go.sum`（保持台账自文档化）。
-  2. 在 `validate-execution-manifest.rb` 的三处硬编码白名单同步追加这两个文件：第 295 行 `allowed_evidence_files`、第 355-356 行 `allowed_files`（active/complete 变更集校验）；第 281 行 `unexpected_red_files` 一般无需（red 阶段不 `go get`），按需评估。
-  3. 更彻底的做法：让 validator 读取 `always_allowed_files` 字段并统一注入各白名单，消除硬编码与字段的割裂。此为可选改进，改动后须补/跑 validator 自检测试。
+- **方案 A（已实施）：把 go.mod/go.sum 纳入全局允许清单。** 2026-07-16 修复前，validator **不读取** `execution-units.yaml` 顶部的 `always_allowed_files` 字段，该字段是装饰性的，共享文件白名单硬编码在 validator 源码。Phase 1 已将该字段改为白名单单一事实来源：
+  1. 在 `execution-units.yaml` 的 `always_allowed_files` 追加 `backend/go.mod`、`backend/go.sum`，保持台账自文档化。
+  2. `validate-execution-manifest.rb` 读取 `always_allowed_files`，替换 `<unit-id>` / `<phase-id>` 占位符后统一注入 evidence 与 active/complete 变更集白名单，消除硬编码割裂。
+  3. red 与 completion attestation 阶段仍使用各自的严格白名单，不允许在 red 阶段执行 `go get`，也不允许 complete 提交修改 Go 模块文件。
 - **方案 B：给每个引入依赖的 unit 的 `files` 补 `backend/go.mod`、`backend/go.sum`。** 缺点：遗漏某个 unit 就会再次卡死，维护面大。
 
 **验证：**
