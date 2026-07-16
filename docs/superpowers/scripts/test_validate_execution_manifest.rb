@@ -180,12 +180,19 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     `git -C #{dir} rev-parse HEAD`.strip
   end
 
-  def build_complete_release_fixture(dir, evidence_product_change: false, evidence_shared_change: false)
+  def build_complete_release_fixture(dir, evidence_product_change: false, evidence_shared_change: false, red_path: "red-test.txt")
     system("git", "-C", dir, "branch", "-m", "feature/aura-product-fixture")
+    if red_path != "red-test.txt"
+      ledger_path = File.join(dir, "docs/superpowers/execution-units.yaml")
+      ledger = YAML.load_file(ledger_path)
+      ledger["units"][0]["red_files"] = [File.dirname(red_path)]
+      File.write(ledger_path, ledger.to_yaml)
+    end
     activate_fixture(dir)
     validation_base = commit_all(dir, "activate")
 
-    File.write(File.join(dir, "red-test.txt"), "failing test marker")
+    FileUtils.mkdir_p(File.dirname(File.join(dir, red_path)))
+    File.write(File.join(dir, red_path), "failing test marker")
     ledger_path = File.join(dir, "docs/superpowers/execution-units.yaml")
     ledger = YAML.load_file(ledger_path)
     ledger["units"][0]["red_commit"] = "PENDING"
@@ -237,6 +244,14 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     File.write(File.join(dir, "docs/evidence/T00.md"), evidence + "fixture_evidence source U001\n")
     attestation_commit = commit_all(dir, "completion attestation")
     { validation_base: validation_base, implementation: implementation, evidence_commit: evidence_commit, attestation_commit: attestation_commit }
+  end
+
+  def test_complete_release_fixture_allows_red_files_directory_entries
+    with_fixture do |dir|
+      fixture = build_complete_release_fixture(dir, red_path: "red-tests/nested/failure.txt")
+      out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
+      assert status.success?, "stdout: #{out}\nstderr: #{err}"
+    end
   end
 
   def test_complete_release_fixture_passes_real_validator
