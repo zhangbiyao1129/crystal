@@ -46,4 +46,33 @@ class ValidateProviderInventoryTest < Minitest::Test
       assert_includes err, "provider inventory contains credential-like text"
     end
   end
+
+  def test_rejects_provider_specific_credential_markers
+    [
+      "whsec_not-a-real-signing-value",
+      "-----BEGIN PRIVATE KEY-----",
+      "AWS_SECRET_ACCESS_KEY=not-a-real-access-value"
+    ].each do |marker|
+      inventory = complete_inventory.sub("identifier：stripe-configured", "identifier：#{marker}")
+      run_inventory(inventory) do |_out, err, status|
+        refute status.success?, "accepted credential marker: #{marker}"
+        assert_includes err, "provider inventory contains credential-like text"
+      end
+    end
+  end
+
+  def test_rejects_duplicate_provider_declaration
+    inventory = complete_inventory + "- Stripe：owner：commerce-backup；test：ready；production：ready；identifier：stripe-backup\n"
+    run_inventory(inventory) { |_out, _err, status| refute status.success? }
+  end
+
+  def test_rejects_extra_blocked_provider_declaration
+    inventory = complete_inventory + "- Stripe：owner：commerce-backup；test：blocked；production：ready；identifier：stripe-backup\n"
+    run_inventory(inventory) { |_out, _err, status| refute status.success? }
+  end
+
+  def test_rejects_extra_malformed_provider_declaration
+    inventory = complete_inventory + "- Stripe：owner：；test：ready；production：ready；identifier：stripe-backup\n"
+    run_inventory(inventory) { |_out, _err, status| refute status.success? }
+  end
 end
