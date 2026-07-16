@@ -99,6 +99,30 @@ class ValidateProviderInventoryTest < Minitest::Test
     assert_rejects_identifier("access_key_id=not-a-real-access-value")
   end
 
+  def test_rejects_stripe_publishable_key_identifiers
+    assert_rejects_identifier("pk_live_not-a-real-publishable-value")
+    assert_rejects_identifier("pk_test_not-a-real-publishable-value")
+  end
+
+  def test_rejects_stripe_publishable_key_in_owner_or_other_content
+    [
+      complete_inventory.sub("owner：team-stripe", "owner：pk_live_not-a-real-publishable-value"),
+      complete_inventory + "note：pk_test_not-a-real-publishable-value\n"
+    ].each do |inventory|
+      run_inventory(inventory) do |_out, err, status|
+        refute status.success?
+        assert_includes err, "provider inventory contains credential-like text"
+      end
+    end
+  end
+
+  def test_rejects_invalid_owner_format
+    ["Team-Stripe", "team stripe", "team=stripe"].each do |owner|
+      inventory = complete_inventory.sub("owner：team-stripe", "owner：#{owner}")
+      run_inventory(inventory) { |_out, _err, status| refute status.success?, "accepted owner: #{owner}" }
+    end
+  end
+
   def test_accepts_repository_provider_inventory_identifiers
     inventory_path = File.expand_path("../../evidence/U002.md", __dir__)
     out, err, status = Open3.capture3("ruby", SCRIPT, inventory_path)
