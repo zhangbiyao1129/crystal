@@ -153,7 +153,7 @@ def validate_green_result!(repo, unit)
   implementation_author, _implementation_author_stderr, implementation_author_status = Open3.capture3("git", "-C", repo.to_s, "show", "-s", "--format=%ae", unit.fetch("implementation_commit"))
   raise "#{id} implementation author unavailable" unless implementation_author_status.success?
   raise "#{id} executor identity does not match implementation author" unless result.fetch("executor_id") == implementation_author.strip
-  evidence_reviewer = repo.join("docs/evidence/#{id}.md").read[/复核者：\s*([^\n]+)/, 1]&.strip
+  evidence_reviewer = repo.join("docs/evidence/#{id}.md").read[/复核者：\s*([^\n]+)/, 1]&.strip&.delete_prefix("`")&.delete_suffix("`")
   raise "#{id} Markdown reviewer differs from machine reviewer" unless evidence_reviewer == result.fetch("reviewer_id")
   raise "#{id} reviewer identity missing" if result.fetch("reviewer_id").to_s.strip.empty?
   raise "#{id} reviewer must differ from executor" if result.fetch("reviewer_id") == result.fetch("executor_id")
