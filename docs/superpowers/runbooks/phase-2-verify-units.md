@@ -8,7 +8,7 @@
 
 1. 从 `docs/superpowers/execution-units.yaml` 读当前 unit 的 `depends_on / files / red_files / red / red_command / implement / green / evidence`。
 2. 确认所有 `depends_on` 的 unit 已 `complete`；未完成则先做依赖。
-3. 按 Skill 铁律 A 的 6 提交编排执行：activate → red → impl → review（fable 子代理，独立 git author，见铁律 B）→ evidence → complete。
+3. 按 Skill 铁律 A 的 6 提交编排执行：activate → red → impl → review（独立子代理复核，本项目用 fable 档，规则见铁律 B）→ evidence → complete。
 4. 跑 validator（基线 = impl commit，容器带 git+go+ruby，见铁律 C）。
 5. EXIT=0 → unit 收官，子代理关闭，进入下一个；EXIT≠0 → 按铁律 D 失败处置。
 
@@ -79,3 +79,4 @@ evidence 提交须写 `docs/evidence/results/<unit-id>.json`，由工具生成�
     docs/superpowers/contracts/openapi.yaml
   ruby docs/superpowers/scripts/test_validate_execution_manifest.rb
   ```
+- 注：最终 `--release` 交付门禁不在本阶段跑，属 Phase 3 出口条件（见 phase-3 runbook）。
