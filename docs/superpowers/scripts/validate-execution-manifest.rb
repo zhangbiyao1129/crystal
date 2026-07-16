@@ -43,6 +43,12 @@ allowed_transitions = {
   "blocked_external" => ["blocked_external", "active"],
   "complete" => ["complete"]
 }
+def path_allowed?(file, allowed_file)
+  basename = File.basename(allowed_file)
+  directory = allowed_file.end_with?("/") || (File.extname(allowed_file).empty? && !%w[Dockerfile Caddyfile].include?(basename))
+  file == allowed_file || (directory && file.start_with?("#{allowed_file.delete_suffix("/")}/"))
+end
+
 def completion_attestation!(repo, evidence_commit, id)
   stdout, stderr, status = Open3.capture3("git", "-C", repo, "rev-list", "--first-parent", "--parents", "#{evidence_commit}..HEAD")
   raise "#{id} cannot determine completion attestation: #{stderr}" unless status.success?
@@ -301,7 +307,10 @@ units.each do |unit|
       raise "#{id} red_commit precedes active_from_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", sha, red_commit, out: File::NULL, err: File::NULL)
       red_diff_stdout, red_diff_stderr, red_diff_status = Open3.capture3("git", "-C", repo_path, "diff", "#{sha}..#{red_commit}", "--name-only")
       raise "#{id} Red diff failed: #{red_diff_stderr}" unless red_diff_status.success?
-      unexpected_red_files = red_diff_stdout.lines.map(&:strip).reject(&:empty?) - (unit.fetch("red_files") + ["docs/superpowers/execution-units.yaml", "docs/superpowers/agent-execution-manifest.yaml"])
+      allowed_red_files = unit.fetch("red_files") + ["docs/superpowers/execution-units.yaml", "docs/superpowers/agent-execution-manifest.yaml"]
+      unexpected_red_files = red_diff_stdout.lines.map(&:strip).reject(&:empty?).reject do |file|
+        allowed_red_files.any? { |allowed_file| path_allowed?(file, allowed_file) }
+      end
       raise "#{id} red_commit changes non-test files: #{unexpected_red_files.join(', ')}" unless unexpected_red_files.empty?
       raise "#{id} implementation_commit precedes red_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", red_commit, implementation_commit, out: File::NULL, err: File::NULL)
       raise "#{id} implementation_commit must strictly follow red_commit" if red_commit == implementation_commit
@@ -391,11 +400,7 @@ units.select { |unit| %w[active complete].include?(unit.fetch("status")) }.each 
   raise "#{active.fetch("id")} changed-file diff failed: #{diff_stderr}" unless diff_status.success?
   changed_files = diff_stdout.lines.map(&:strip).reject(&:empty?)
   unexpected = changed_files.reject do |file|
-    allowed_files.any? do |allowed_file|
-      basename = File.basename(allowed_file)
-      directory = allowed_file.end_with?("/") || (File.extname(allowed_file).empty? && !%w[Dockerfile Caddyfile].include?(basename))
-      file == allowed_file || (directory && file.start_with?("#{allowed_file.delete_suffix("/")}/"))
-    end
+    allowed_files.any? { |allowed_file| path_allowed?(file, allowed_file) }
   end
   raise "#{active.fetch("id")} changed files outside whitelist: #{unexpected.join(', ')}" unless unexpected.empty?
 end
