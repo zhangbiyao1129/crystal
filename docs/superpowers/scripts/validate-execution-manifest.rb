@@ -85,7 +85,18 @@ def complete_evidence!(evidence, id, evidence_names)
   complete_evidence_content!(evidence.read, id, evidence_names)
 end
 
-def replay_command_at_commit!(repo, id, commit, command, expected_success, label, expected_exit_code = nil, expected_output = nil)
+def prepare_replay_worktree!(worktree, unit, id, label)
+  prepare = unit["prepare"].to_s.strip
+  return if prepare.empty?
+
+  stdout, stderr, status = Open3.capture3("bash", "-lc", prepare, chdir: worktree)
+  return if status.success?
+
+  raise "#{id} #{label} dependency preparation failed: #{stdout}#{stderr}"
+end
+
+def replay_command_at_commit!(repo, unit, commit, command, expected_success, label, expected_exit_code = nil, expected_output = nil)
+  id = unit.fetch("id")
   Dir.mktmpdir("aura-#{label.downcase}-#{id}-") do |temporary_root|
     worktree = File.join(temporary_root, "checkout")
     stdout, stderr, status = Open3.capture3("git", "-C", repo.to_s, "worktree", "add", "--detach", worktree, commit)
@@ -93,6 +104,7 @@ def replay_command_at_commit!(repo, id, commit, command, expected_success, label
     gitdir_file = File.join(worktree, ".git")
     worktree_admin_dir = File.file?(gitdir_file) ? File.read(gitdir_file).sub(/\Agitdir:\s*/, "").strip : nil
     begin
+      prepare_replay_worktree!(worktree, unit, id, label)
       command_stdout, command_stderr, command_status = Open3.capture3("bash", "-lc", command, chdir: worktree)
       valid = expected_success ? command_status.success? : !command_status.success?
       raise "#{id} #{label} command replay had unexpected exit at #{commit}" unless valid
@@ -122,6 +134,7 @@ def replay_green_at_commit!(repo, unit)
                            File.read(gitdir_file).sub(/\Agitdir:\s*/, "").strip
                          end
     begin
+      prepare_replay_worktree!(worktree, unit, id, "Green")
       _green_stdout, _green_stderr, green_status = Open3.capture3("bash", "-lc", unit.fetch("green"), chdir: worktree)
       raise "#{id} Green command replay failed at #{tested_commit}" unless green_status.success?
     ensure
@@ -168,8 +181,8 @@ def validate_green_result!(repo, unit)
   raise "#{id} reviewer Git author must equal reviewer identity" unless reviewer_author.strip == result.fetch("reviewer_id")
   raise "#{id} reviewer Git author must differ from executor" if reviewer_author.strip == result.fetch("executor_id")
   raise "#{id} reviewer commit is outside evidence delivery chain" unless system("git", "-C", repo.to_s, "merge-base", "--is-ancestor", reviewer_commit, unit.fetch("evidence_commit"), out: File::NULL, err: File::NULL)
-  replay_command_at_commit!(repo, id, unit.fetch("red_commit"), result.fetch("red_command"), false, "Red", result.fetch("red_exit_code"), result.fetch("red_assertion"))
-  replay_command_at_commit!(repo, id, reviewer_commit, result.fetch("reviewer_command"), true, "Review")
+  replay_command_at_commit!(repo, unit, unit.fetch("red_commit"), result.fetch("red_command"), false, "Red", result.fetch("red_exit_code"), result.fetch("red_assertion"))
+  replay_command_at_commit!(repo, unit, reviewer_commit, result.fetch("reviewer_command"), true, "Review")
   raise "#{id} Green result unit mismatch" unless result.fetch("unit_id") == id
   raise "#{id} Green result command mismatch" unless result.fetch("green_command") == green_command
   raise "#{id} Green result command SHA mismatch" unless result.fetch("command_sha256") == Digest::SHA256.hexdigest(green_command)
@@ -257,8 +270,8 @@ units.each do |unit|
   anchor_old = baseline_units.find { |prior| prior.fetch("id") == id }
   if transition_old
     if transition_old.fetch("status") != "planned"
-      %w[id phase depends_on files red_files red red_command implement green evidence].each do |field|
-        raise "#{id} changes frozen execution contract field #{field}" unless unit.fetch(field) == transition_old.fetch(field)
+      %w[id phase depends_on files red_files prepare red red_command implement green evidence].each do |field|
+        raise "#{id} changes frozen execution contract field #{field}" unless unit[field].to_s == transition_old[field].to_s
       end
     end
     raise "illegal unit status transition #{transition_old.fetch("status")} -> #{status} for #{id}" unless allowed_transitions.fetch(transition_old.fetch("status")).include?(status)
@@ -279,8 +292,8 @@ units.each do |unit|
     raise "#{id} active contract snapshot missing" unless contract_status.success?
     anchored_unit = YAML.safe_load(contract_stdout).fetch("units").find { |candidate| candidate.fetch("id") == id }
     raise "#{id} active contract snapshot lacks unit" unless anchored_unit
-    %w[id phase depends_on files red red_command implement green evidence].each do |field|
-      raise "#{id} differs from active contract field #{field}" unless unit.fetch(field) == anchored_unit.fetch(field)
+    %w[id phase depends_on files red_files prepare red red_command implement green evidence].each do |field|
+      raise "#{id} differs from active contract field #{field}" unless unit[field].to_s == anchored_unit[field].to_s
     end
   end
   if %w[active complete].include?(status)
