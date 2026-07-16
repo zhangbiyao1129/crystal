@@ -1,0 +1,29 @@
+# Version control and local configuration
+.git
+.gitignore
+**/.env*
+!**/.env.example
+
+# Dependency directories
+**/node_modules
+**/vendor
+
+# Build, coverage, and test output
+**/.next
+**/.nuxt
+**/.output
+**/dist
+**/build
+**/coverage
+**/.coverage
+**/tmp
+**/.tmp
+**/*.test
+**/*.out
+
+# Editor and operating-system files
+**/.idea
+**/.vscode
+**/.DS_Store
+**/*~
+**/*.swp
