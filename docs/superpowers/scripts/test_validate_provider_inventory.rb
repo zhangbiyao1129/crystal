@@ -75,4 +75,33 @@ class ValidateProviderInventoryTest < Minitest::Test
     inventory = complete_inventory + "- Stripe：owner：；test：ready；production：ready；identifier：stripe-backup\n"
     run_inventory(inventory) { |_out, _err, status| refute status.success? }
   end
+
+  def assert_rejects_identifier(identifier)
+    inventory = complete_inventory.sub("identifier：stripe-configured", "identifier：#{identifier}")
+    run_inventory(inventory) do |_out, _err, status|
+      refute status.success?, "accepted secret-like identifier: #{identifier}"
+    end
+  end
+
+  def test_rejects_resend_secret_identifier
+    assert_rejects_identifier("re_not-a-real-resend-value")
+  end
+
+  def test_rejects_stripe_restricted_key_identifier
+    assert_rejects_identifier("rk_live_not-a-real-stripe-value")
+  end
+
+  def test_rejects_google_client_secret_identifier
+    assert_rejects_identifier("GOCSPX-not-a-real-google-value")
+  end
+
+  def test_rejects_access_key_id_assignment_identifier
+    assert_rejects_identifier("access_key_id=not-a-real-access-value")
+  end
+
+  def test_accepts_repository_provider_inventory_identifiers
+    inventory_path = File.expand_path("../../evidence/U002.md", __dir__)
+    out, err, status = Open3.capture3("ruby", SCRIPT, inventory_path)
+    assert status.success?, "stdout: #{out}\nstderr: #{err}"
+  end
 end
