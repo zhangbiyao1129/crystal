@@ -30,7 +30,7 @@ execution_rules:
 tasks:
   - id: T00
     title: External dependency and Expo readiness
-    status: active
+    status: complete
     depends_on: []
     plan_section: "阶段 T00：外部依赖与 Expo 标识"
     required_evidence: [provider_inventory, expo_identifiers, mobile_typecheck]
