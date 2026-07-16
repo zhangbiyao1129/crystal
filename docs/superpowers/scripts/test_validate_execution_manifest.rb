@@ -209,7 +209,7 @@ class ManifestValidatorBehaviorTest < Minitest::Test
       ## Green 与回归
       退出码：0
       ## 独立复核
-      复核者：reviewer@example.invalid
+      复核者：`reviewer@example.invalid`
       结论：PASS
       - [x] fixture_evidence
     MD
