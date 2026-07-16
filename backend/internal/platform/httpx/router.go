@@ -15,13 +15,15 @@ func NewRouter() http.Handler {
 	router.Use(requestID)
 	router.Get("/healthz", healthz)
 	router.NotFound(notFound)
+	router.MethodNotAllowed(methodNotAllowed)
 	return router
 }
 
 func requestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		requestID := request.Header.Get("X-Request-Id")
-		if requestID == "" {
+		parsedRequestID, err := uuid.Parse(requestID)
+		if err != nil || parsedRequestID.Version() != 7 || parsedRequestID.String() != requestID {
 			requestID = uuid.Must(uuid.NewV7()).String()
 		}
 
@@ -31,8 +33,16 @@ func requestID(next http.Handler) http.Handler {
 }
 
 func notFound(response http.ResponseWriter, request *http.Request) {
+	writeError(response, request, http.StatusNotFound, "route not found")
+}
+
+func methodNotAllowed(response http.ResponseWriter, request *http.Request) {
+	writeError(response, request, http.StatusMethodNotAllowed, "method not allowed")
+}
+
+func writeError(response http.ResponseWriter, request *http.Request, status int, message string) {
 	response.Header().Set("Content-Type", "application/json")
-	response.WriteHeader(http.StatusNotFound)
+	response.WriteHeader(status)
 	_ = json.NewEncoder(response).Encode(struct {
 		Error struct {
 			Code    string `json:"code"`
@@ -45,7 +55,7 @@ func notFound(response http.ResponseWriter, request *http.Request) {
 			Message string `json:"message"`
 		}{
 			Code:    "NOT_FOUND",
-			Message: "route not found",
+			Message: message,
 		},
 		RequestID: middleware.GetReqID(request.Context()),
 	})
