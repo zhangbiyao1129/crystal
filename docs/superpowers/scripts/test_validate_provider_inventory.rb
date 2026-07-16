@@ -123,6 +123,15 @@ class ValidateProviderInventoryTest < Minitest::Test
     end
   end
 
+  def test_rejects_credential_assignments_with_full_width_separators
+    ["secret：not-a-real-value", "secret＝not-a-real-value"].each do |assignment|
+      run_inventory(complete_inventory + "#{assignment}\n") do |_out, err, status|
+        refute status.success?, "accepted credential assignment: #{assignment}"
+        assert_includes err, "provider inventory contains credential-like text"
+      end
+    end
+  end
+
   def test_accepts_repository_provider_inventory_identifiers
     inventory_path = File.expand_path("../../evidence/U002.md", __dir__)
     out, err, status = Open3.capture3("ruby", SCRIPT, inventory_path)
