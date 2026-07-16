@@ -1,18 +1,54 @@
 package httpx
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
 )
 
 func NewRouter() http.Handler {
 	router := chi.NewRouter()
-	router.Use(middleware.RequestID)
+	router.Use(requestID)
 	router.Get("/healthz", healthz)
+	router.NotFound(notFound)
 	return router
+}
+
+func requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		requestID := request.Header.Get("X-Request-Id")
+		if requestID == "" {
+			requestID = uuid.Must(uuid.NewV7()).String()
+		}
+
+		request = request.WithContext(context.WithValue(request.Context(), middleware.RequestIDKey, requestID))
+		next.ServeHTTP(response, request)
+	})
+}
+
+func notFound(response http.ResponseWriter, request *http.Request) {
+	response.Header().Set("Content-Type", "application/json")
+	response.WriteHeader(http.StatusNotFound)
+	_ = json.NewEncoder(response).Encode(struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+		RequestID string `json:"request_id"`
+	}{
+		Error: struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}{
+			Code:    "NOT_FOUND",
+			Message: "route not found",
+		},
+		RequestID: middleware.GetReqID(request.Context()),
+	})
 }
 
 func healthz(response http.ResponseWriter, _ *http.Request) {
