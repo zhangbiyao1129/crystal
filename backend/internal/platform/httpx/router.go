@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -15,7 +16,9 @@ func NewRouter() http.Handler {
 	router.Use(requestID)
 	router.Get("/healthz", healthz)
 	router.NotFound(notFound)
-	router.MethodNotAllowed(methodNotAllowed)
+	router.MethodNotAllowed(func(response http.ResponseWriter, request *http.Request) {
+		methodNotAllowed(response, request, router)
+	})
 	return router
 }
 
@@ -36,8 +39,30 @@ func notFound(response http.ResponseWriter, request *http.Request) {
 	writeError(response, request, http.StatusNotFound, "route not found")
 }
 
-func methodNotAllowed(response http.ResponseWriter, request *http.Request) {
+func methodNotAllowed(response http.ResponseWriter, request *http.Request, routes chi.Routes) {
+	response.Header().Set("Allow", strings.Join(allowedMethods(routes, request.URL.Path), ", "))
 	writeError(response, request, http.StatusMethodNotAllowed, "method not allowed")
+}
+
+func allowedMethods(routes chi.Routes, path string) []string {
+	methods := []string{
+		http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodPatch,
+		http.MethodDelete,
+		http.MethodConnect,
+		http.MethodOptions,
+		http.MethodTrace,
+	}
+	allowed := make([]string, 0, len(methods))
+	for _, method := range methods {
+		if routes.Match(chi.NewRouteContext(), method, path) {
+			allowed = append(allowed, method)
+		}
+	}
+	return allowed
 }
 
 func writeError(response http.ResponseWriter, request *http.Request, status int, message string) {

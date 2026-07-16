@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -88,6 +89,10 @@ func TestMethodNotAllowedErrorEnvelope(t *testing.T) {
 	if contentType := response.Header().Get("Content-Type"); contentType != "application/json" {
 		t.Fatalf("Content-Type = %q, want application/json", contentType)
 	}
+	allowedMethods := strings.Fields(strings.ReplaceAll(response.Header().Get("Allow"), ",", " "))
+	if !contains(allowedMethods, http.MethodGet) {
+		t.Fatalf("Allow = %q, want it to contain GET", response.Header().Get("Allow"))
+	}
 
 	var body struct {
 		Error struct {
@@ -108,4 +113,13 @@ func TestMethodNotAllowedErrorEnvelope(t *testing.T) {
 	if !uuidV7Pattern.MatchString(body.RequestID) {
 		t.Errorf("request_id = %q, want UUIDv7", body.RequestID)
 	}
+}
+
+func contains(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
