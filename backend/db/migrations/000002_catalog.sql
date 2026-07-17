@@ -7,8 +7,6 @@ CREATE TYPE reservation_status AS ENUM ('active', 'consumed', 'released', 'expir
 CREATE TYPE payment_status AS ENUM ('created', 'requires_payment', 'succeeded', 'failed', 'cancelled', 'succeeded_after_cancellation');
 CREATE TYPE refund_status AS ENUM ('created', 'submitted', 'succeeded', 'failed');
 CREATE TYPE outbox_status AS ENUM ('pending', 'leased', 'complete', 'dead');
-CREATE FUNCTION is_uuid_v7(value uuid) RETURNS boolean LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT substring(value::text FROM 15 FOR 1) = '7' AND lower(substring(value::text FROM 20 FOR 1)) IN ('8','9','a','b') $$;
-CREATE FUNCTION uuid_v7_array_is_safe(values uuid[]) RETURNS boolean LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT NOT EXISTS (SELECT 1 FROM unnest(values) AS value WHERE NOT is_uuid_v7(value)) $$;
 CREATE TABLE stones (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, public_id uuid NOT NULL UNIQUE CHECK (is_uuid_v7(public_id)), sku text NOT NULL UNIQUE, name text NOT NULL, active boolean NOT NULL DEFAULT true, inventory_mode inventory_mode NOT NULL, image_file_id bigint NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
