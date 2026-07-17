@@ -29,11 +29,12 @@ func TestDuplicateClerkUserRejected(t *testing.T) {
 		t.Fatalf("apply identity migration: %v: %s", err, output)
 	}
 
-	const insert = "INSERT INTO users (public_id, clerk_user_id) VALUES ('0198f2a0-3b2c-7d4e-8f90-123456789abc', 'user_duplicate');"
-	if output, err := runInput([]byte(insert), "docker", "exec", "-i", containerName, "psql", "-v", "ON_ERROR_STOP=1", "-U", "aura", "-d", "aura"); err != nil {
+	const firstInsert = "INSERT INTO users (public_id, clerk_user_id) VALUES ('0198f2a0-3b2c-7d4e-8f90-123456789abc', 'user_duplicate');"
+	if output, err := runInput([]byte(firstInsert), "docker", "exec", "-i", containerName, "psql", "-v", "ON_ERROR_STOP=1", "-U", "aura", "-d", "aura"); err != nil {
 		t.Fatalf("insert initial user: %v: %s", err, output)
 	}
-	output, err := runInput([]byte(insert), "docker", "exec", "-i", containerName, "psql", "-v", "ON_ERROR_STOP=1", "-U", "aura", "-d", "aura")
+	const duplicateClerkUserInsert = "INSERT INTO users (public_id, clerk_user_id) VALUES ('0198f2a0-3b2c-7d4e-8f90-123456789abd', 'user_duplicate');"
+	output, err := runInput([]byte(duplicateClerkUserInsert), "docker", "exec", "-i", containerName, "psql", "-v", "ON_ERROR_STOP=1", "-U", "aura", "-d", "aura")
 	if err == nil {
 		t.Fatal("duplicate clerk_user_id insertion succeeded")
 	}
