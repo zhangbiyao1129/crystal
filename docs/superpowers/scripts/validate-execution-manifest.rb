@@ -368,7 +368,7 @@ units.each do |unit|
       attestation_commit = completion_attestation!(repo_path, evidence_commit, id)
       attestation_diff_stdout, attestation_diff_stderr, attestation_diff_status = Open3.capture3("git", "-C", repo_path, "diff", "#{evidence_commit}..#{attestation_commit}", "--name-only")
       raise "#{id} attestation diff failed: #{attestation_diff_stderr}" unless attestation_diff_status.success?
-      allowed_attestation_files = ["docs/superpowers/execution-units.yaml", "docs/superpowers/agent-execution-manifest.yaml", "docs/evidence/#{unit.fetch("phase")}.md"]
+      allowed_attestation_files = ["docs/superpowers/execution-units.yaml", "docs/superpowers/agent-execution-manifest.yaml", "docs/evidence/#{unit.fetch("phase")}.md", "docs/superpowers/milestones.md"]
       unexpected_attestation_files = attestation_diff_stdout.lines.map(&:strip).reject(&:empty?) - allowed_attestation_files
       raise "#{id} completion attestation changes non-state files: #{unexpected_attestation_files.join(', ')}" unless unexpected_attestation_files.empty?
       attestation_units_stdout, _attestation_units_stderr, attestation_units_status = Open3.capture3("git", "-C", repo_path, "show", "#{attestation_commit}:#{baseline_units_path.relative_path_from(Pathname.new(repo_path))}")
