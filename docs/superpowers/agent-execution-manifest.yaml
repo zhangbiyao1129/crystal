@@ -37,7 +37,7 @@ tasks:
     evidence_from_units: {provider_inventory: U002, expo_identifiers: U001, mobile_typecheck: U001}
   - id: T01
     title: Go API and Compose baseline
-    status: active
+    status: complete
     depends_on: []
     plan_section: "阶段 T01：建立可重复的后端骨架"
     required_evidence: [healthz_red, healthz_green, compose_smoke, error_envelope]
@@ -45,7 +45,7 @@ tasks:
   - id: T02
     title: PostgreSQL schema and generated queries
     depends_on: [T01]
-    status: planned
+    status: active
     plan_section: "阶段 T02：建立数据库迁移、查询和测试数据库"
     required_evidence: [migration_red, migration_green, transaction_rollback, schema_constraints, uuidv7_public_ids, admin_bootstrap, initial_shipping_rate, initial_catalog]
     evidence_from_units: {migration_red: U007, migration_green: U007, transaction_rollback: U008, schema_constraints: U009, uuidv7_public_ids: U009, admin_bootstrap: U008A, initial_shipping_rate: U008A, initial_catalog: U008A}
