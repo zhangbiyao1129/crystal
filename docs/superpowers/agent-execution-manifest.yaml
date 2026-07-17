@@ -45,14 +45,14 @@ tasks:
   - id: T02
     title: PostgreSQL schema and generated queries
     depends_on: [T01]
-    status: active
+    status: complete
     plan_section: "阶段 T02：建立数据库迁移、查询和测试数据库"
     required_evidence: [migration_red, migration_green, transaction_rollback, schema_constraints, uuidv7_public_ids, admin_bootstrap, initial_shipping_rate, initial_catalog]
     evidence_from_units: {migration_red: U007, migration_green: U007, transaction_rollback: U008, schema_constraints: U009, uuidv7_public_ids: U009, admin_bootstrap: U008A, initial_shipping_rate: U008A, initial_catalog: U008A}
   - id: T03
     title: Authentication and API contract
     depends_on: [T02]
-    status: active
+    status: complete
     plan_section: "阶段 T03：认证、权限与 OpenAPI 契约"
     required_evidence: [contract_generation, contract_reproducibility, mock_replay, jwt_red, jwt_green, local_user_upsert, role_enforcement]
     evidence_from_units: {contract_generation: U010, contract_reproducibility: U010, mock_replay: U010, jwt_red: U011, jwt_green: U011, local_user_upsert: U011, role_enforcement: U012}
