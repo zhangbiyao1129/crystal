@@ -86,8 +86,6 @@ def complete_evidence!(evidence, id, evidence_names)
 end
 
 def replay_command(command)
-  return command unless ENV["AURA_REPLAY_DISABLE_COMPOSE_CACHE"] == "1"
-
   command.gsub(/(docker compose\s+(?:(?!;).)*?)\s+up\s+--build\s+--wait/) do
     compose_prefix = Regexp.last_match(1)
     "#{compose_prefix} build --no-cache && #{compose_prefix} up --wait"

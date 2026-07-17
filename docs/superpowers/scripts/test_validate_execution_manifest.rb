@@ -93,7 +93,7 @@ class EvidenceReplayGateTest < Minitest::Test
   def test_validator_disables_compose_build_cache_for_replay
     source = File.read(File.expand_path("validate-execution-manifest.rb", __dir__))
 
-    assert_includes source, "AURA_REPLAY_DISABLE_COMPOSE_CACHE"
+    assert_includes source, "def replay_command(command)"
     assert_includes source, "build --no-cache"
   end
 end
