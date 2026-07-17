@@ -475,6 +475,7 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     source = File.read(VALIDATOR)
 
     assert_includes source, '"docs/superpowers/milestones.md"'
+    assert_operator source.scan('"docs/superpowers/milestones.md"').length, :>=, 2
   end
 
   def test_complete_release_fixture_accepts_merged_delivery_branch

@@ -425,6 +425,7 @@ units.select { |unit| %w[active complete].include?(unit.fetch("status")) }.each 
   unit_allowed_files = always_allowed_files.map do |file|
     file.sub("<unit-id>", active.fetch("id")).sub("<phase-id>", active.fetch("phase"))
   end
+  unit_allowed_files << "docs/superpowers/milestones.md"
   allowed_files = active.fetch("files") + active.fetch("red_files") + unit_allowed_files
   if active.fetch("status") == "complete"
     attestation_commit = completion_attestation!(manifest_path.dirname.join("..", "..").cleanpath.to_s, active.fetch("evidence_commit"), active.fetch("id"))
