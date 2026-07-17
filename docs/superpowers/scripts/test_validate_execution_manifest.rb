@@ -89,6 +89,13 @@ class EvidenceReplayGateTest < Minitest::Test
     assert_includes source, 'worktree", "add", "--detach"'
     assert_includes source, "evidence commit must keep unit active"
   end
+
+  def test_validator_disables_compose_build_cache_for_replay
+    source = File.read(File.expand_path("validate-execution-manifest.rb", __dir__))
+
+    assert_includes source, "AURA_REPLAY_DISABLE_COMPOSE_CACHE"
+    assert_includes source, "build --no-cache"
+  end
 end
 
 class ManifestValidatorBehaviorTest < Minitest::Test

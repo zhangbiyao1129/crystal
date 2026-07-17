@@ -85,6 +85,15 @@ def complete_evidence!(evidence, id, evidence_names)
   complete_evidence_content!(evidence.read, id, evidence_names)
 end
 
+def replay_command(command)
+  return command unless ENV["AURA_REPLAY_DISABLE_COMPOSE_CACHE"] == "1"
+
+  command.gsub(/(docker compose\s+(?:(?!;).)*?)\s+up\s+--build\s+--wait/) do
+    compose_prefix = Regexp.last_match(1)
+    "#{compose_prefix} build --no-cache && #{compose_prefix} up --wait"
+  end
+end
+
 def prepare_replay_worktree!(worktree, unit, id, label)
   prepare = unit["prepare"].to_s.strip
   return if prepare.empty?
@@ -105,7 +114,7 @@ def replay_command_at_commit!(repo, unit, commit, command, expected_success, lab
     worktree_admin_dir = File.file?(gitdir_file) ? File.read(gitdir_file).sub(/\Agitdir:\s*/, "").strip : nil
     begin
       prepare_replay_worktree!(worktree, unit, id, label)
-      command_stdout, command_stderr, command_status = Open3.capture3("bash", "-lc", command, chdir: worktree)
+      command_stdout, command_stderr, command_status = Open3.capture3("bash", "-lc", replay_command(command), chdir: worktree)
       valid = expected_success ? command_status.success? : !command_status.success?
       raise "#{id} #{label} command replay had unexpected exit at #{commit}" unless valid
       raise "#{id} #{label} exit code differs" if expected_exit_code && command_status.exitstatus != expected_exit_code
@@ -135,7 +144,7 @@ def replay_green_at_commit!(repo, unit)
                          end
     begin
       prepare_replay_worktree!(worktree, unit, id, "Green")
-      _green_stdout, _green_stderr, green_status = Open3.capture3("bash", "-lc", unit.fetch("green"), chdir: worktree)
+      _green_stdout, _green_stderr, green_status = Open3.capture3("bash", "-lc", replay_command(unit.fetch("green")), chdir: worktree)
       raise "#{id} Green command replay failed at #{tested_commit}" unless green_status.success?
     ensure
       remove_stdout, remove_stderr, remove_status = Open3.capture3("git", "-C", repo.to_s, "worktree", "remove", "--force", worktree)
