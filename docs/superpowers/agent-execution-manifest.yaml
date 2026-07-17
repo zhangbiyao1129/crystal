@@ -37,7 +37,7 @@ tasks:
     evidence_from_units: {provider_inventory: U002, expo_identifiers: U001, mobile_typecheck: U001}
   - id: T01
     title: Go API and Compose baseline
-    status: active
+    status: complete
     depends_on: []
     plan_section: "阶段 T01：建立可重复的后端骨架"
     required_evidence: [healthz_red, healthz_green, compose_smoke, error_envelope]
