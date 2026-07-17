@@ -11,6 +11,7 @@ var ErrInvalidToken = errors.New("invalid bearer token")
 type Claims struct {
 	Subject string
 	Email   string
+	Role    string
 }
 
 type Verifier interface {
