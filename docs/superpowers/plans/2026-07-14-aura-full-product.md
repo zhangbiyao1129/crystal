@@ -69,7 +69,7 @@ app/admin/                         # 现有 Web 中的运营后台页面
 **文件：** 创建 `docs/evidence/T00.md`、`apps/mobile/app.json`、`apps/mobile/.env.example`。后端环境变量示例归 U004，在建立后端骨架时创建 `backend/.env.example`。
 
 - [ ] 列出 Clerk、Stripe、Resend、R2、Apple Developer、Google Cloud、Google Play 的账号、测试环境、回调域名、Bundle ID、Android package name 和当前负责人；缺失项在 `T00.md` 标为 `blocked_external`，不得填入真实凭据。
-- [ ] 仅按 `U001` 使用 SDK 52 对应模板初始化 Expo，执行 `npx expo install --fix` 生成 `apps/mobile/package-lock.json`，保留根目录现有 Web 使用的 `pnpm-lock.yaml`，并配置固定 `ios.bundleIdentifier` 与 `android.package`；运行 `cd apps/mobile && npm run typecheck && npx expo config --type public`，预期输出两个值且不包含 secret。不得使用浮动最新版 `create-expo-app` 后再手动降级 Expo。
+- [ ] 仅按 `U001` 使用 SDK 52 对应模板初始化 Expo，执行 `npx expo install --fix` 生成 `apps/mobile/package-lock.json`，保留根目录现有 Web 使用的 `pnpm-lock.yaml`，并配置固定 `ios.bundleIdentifier=com.aura.crystal` 与 `android.package=com.aura.crystal`；运行 `cd apps/mobile && node scripts/validate-expo-config.mjs && npm run typecheck && npx expo config --type public`，显式校验两个固定标识符后再输出公开配置，且输出不得包含 secret。不得使用浮动最新版 `create-expo-app` 后再手动降级 Expo。
 - [ ] 仅记录 Clerk、Apple/Google、EAS 等原生登录前置 readiness；真实 iOS/Android provider 登录探针延后到 T07 的 U003，在 U022A 提供服务端 probe 写入与 verification API 后执行。
 - [ ] 提交：`chore(mobile): add external integration readiness evidence`。
 

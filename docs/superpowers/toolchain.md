@@ -6,7 +6,7 @@
 | pnpm | 10.x（由根 `pnpm-lock.yaml` 锁定） | `pnpm --version` | 现有 Web，仅在仓库根使用 |
 | npm | 随 Node 22.13.0 安装 | `npm --version` | 仅在 `apps/mobile` 使用 `npm ci` |
 | Go | 1.24.0 | `go version` 包含 `go1.24.0` | API 与 Worker |
-| PostgreSQL | `postgres:16.13-alpine3.21` | `psql --version` 主版本为 16 | 交易数据库 |
+| PostgreSQL | `postgres:16.13-alpine3.23` | `psql --version` 主版本为 16 | 交易数据库 |
 | Docker Engine | 27 | `docker version --format '{{.Server.Version}}'` | 本地/服务器容器运行时 |
 | Docker Compose | v2 | `docker compose version` | 编排 |
 | sqlc | 1.27.0 | `sqlc version` | SQL 查询代码生成 |

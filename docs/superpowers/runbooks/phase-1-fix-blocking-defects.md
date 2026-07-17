@@ -34,6 +34,18 @@ ruby docs/superpowers/scripts/validate-yaml-unique-keys.rb \
 ```
 两条都必须 exit 0。若改了 validator 源码，另需其自检测试通过。
 
+## 已修复阻塞缺陷
+
+### 缺陷 2：目录型 files / red_files 被当作精确文件名
+
+**症状：** U001 的 `red_files: [apps/mobile]` 已声明整个目录，但 validator 报 `red_commit changes non-test files: apps/mobile/...`。
+
+**根因：** 总变更白名单已支持无扩展名目录前缀，Red 提交白名单仍使用数组精确差集，两个门禁的路径语义不一致。
+
+**修复：** 提取统一的 `path_allowed?`，让 Red 与总变更白名单都按相同规则识别目录前缀；新增真实临时 Git fixture，覆盖嵌套目录下的 Red 文件。
+
+**验证：** `ruby docs/superpowers/scripts/test_validate_execution_manifest.rb`，30 runs / 127 assertions 全部通过。
+
 ## 重新定位受影响 unit
 
 进 Phase 2 前，重跑以下命令确认当前所有会引入 Go 依赖、但 files 未含 go.sum 的 unit：
