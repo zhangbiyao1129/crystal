@@ -47,7 +47,7 @@ func waitForPostgres(t *testing.T, containerName string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := run("docker", "exec", containerName, "pg_isready", "-U", "aura", "-d", "aura"); err == nil {
+		if _, err := run("docker", "exec", containerName, "psql", "-U", "aura", "-d", "aura", "-c", "SELECT 1"); err == nil {
 			return
 		}
 		time.Sleep(250 * time.Millisecond)
