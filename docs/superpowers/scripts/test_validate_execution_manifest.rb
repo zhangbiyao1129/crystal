@@ -471,6 +471,12 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     end
   end
 
+  def test_completion_attestation_allows_milestone_status_update
+    source = File.read(VALIDATOR)
+
+    assert_includes source, '"docs/superpowers/milestones.md"'
+  end
+
   def test_complete_release_fixture_accepts_merged_delivery_branch
     with_fixture do |dir|
       fixture = build_complete_release_fixture(dir)
