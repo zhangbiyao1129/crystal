@@ -1,0 +1,1 @@
+-- idempotent bootstrap statements are applied by the commands.
