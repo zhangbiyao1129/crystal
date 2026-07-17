@@ -50,13 +50,29 @@ def path_allowed?(file, allowed_file)
 end
 
 def completion_attestation!(repo, evidence_commit, id)
-  stdout, stderr, status = Open3.capture3("git", "-C", repo, "rev-list", "--first-parent", "--parents", "#{evidence_commit}..HEAD")
+  stdout, stderr, status = Open3.capture3("git", "-C", repo, "rev-list", "--parents", "#{evidence_commit}..HEAD")
   raise "#{id} cannot determine completion attestation: #{stderr}" unless status.success?
-  candidates = stdout.lines.each_with_object([]) do |line, matches|
-    commit, *parents = line.split
-    matches << commit if parents == [evidence_commit]
+  history = stdout.lines.map(&:split)
+  candidates = history.each_with_object([]) do |(commit, *parents), matches|
+    next unless parents == [evidence_commit]
+
+    first_parent_history, _first_parent_stderr, first_parent_status = Open3.capture3("git", "-C", repo, "rev-list", "--first-parent", "#{evidence_commit}..HEAD")
+    if first_parent_status.success? && first_parent_history.lines.map(&:strip).include?(commit)
+      matches << commit
+      next
+    end
+
+    merged_from_pre_evidence_base = history.any? do |_merge, *merge_parents|
+      next false unless merge_parents.length == 2
+
+      first_parent, second_parent = merge_parents
+      candidate_in_second_parent = system("git", "-C", repo, "merge-base", "--is-ancestor", commit, second_parent, out: File::NULL, err: File::NULL)
+      evidence_not_in_first_parent = !system("git", "-C", repo, "merge-base", "--is-ancestor", evidence_commit, first_parent, out: File::NULL, err: File::NULL)
+      candidate_in_second_parent && evidence_not_in_first_parent
+    end
+    matches << commit if merged_from_pre_evidence_base
   end
-  raise "#{id} evidence_commit must have exactly one single-parent completion attestation on HEAD first-parent chain" unless candidates.length == 1
+  raise "#{id} evidence_commit must have exactly one single-parent completion attestation in delivery history" unless candidates.length == 1
   candidates.first
 end
 

@@ -471,6 +471,17 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     end
   end
 
+  def test_complete_release_fixture_accepts_merged_delivery_branch
+    with_fixture do |dir|
+      fixture = build_complete_release_fixture(dir)
+      system("git", "-C", dir, "branch", "delivery", fixture.fetch(:attestation_commit))
+      system("git", "-C", dir, "reset", "--hard", fixture.fetch(:validation_base))
+      system("git", "-C", dir, "merge", "--no-ff", "delivery", "-m", "merge delivery branch")
+      out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
+      assert status.success?, "stdout: #{out}\nstderr: #{err}"
+    end
+  end
+
   def test_complete_release_fixture_rejects_side_branch_attestation
     with_fixture do |dir|
       fixture = build_complete_release_fixture(dir)
