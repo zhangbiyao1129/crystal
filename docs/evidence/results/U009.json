@@ -1,0 +1,16 @@
+{
+  "unit_id": "U009",
+  "red_command": "cd backend && go test ./tests/integration -run '^Test(SchemaConstraints|UUIDv4PublicIDRejected)$'",
+  "red_exit_code": 1,
+  "red_assertion": "read 000002_catalog.sql: open ../../db/migrations/000002_catalog.sql: no such file or directory",
+  "green_command": "cd backend && go test ./tests/integration -run '^Test(SchemaConstraints|UUIDv4PublicIDRejected)$'",
+  "command_sha256": "fa05eb16ab0d2f9e567d2a9597e3af081a0f6a82dce09d582dfa33d9ebe82985",
+  "tested_commit": "31df6643d0b97ec30cc9a662e3f29285a8c6e176",
+  "exit_code": 0,
+  "executed_at_utc": "2026-07-17T08:20:36Z",
+  "executor_id": "executor@aura.invalid",
+  "reviewer_id": "reviewer@aura.invalid",
+  "reviewer_command": "cd backend && go test ./tests/integration -run '^Test(SchemaConstraints|UUIDv4PublicIDRejected)$'",
+  "reviewer_result": "PASS",
+  "reviewer_commit": "97234478037745f24dbf46b5bf2844f3242a1d17"
+}
