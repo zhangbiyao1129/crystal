@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/notification"
 )
 
 var ErrUnknownOrder = errors.New("unknown order")
@@ -250,10 +251,7 @@ func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
 			`, paymentAttemptID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO outbox_jobs (topic, payload)
-				VALUES ('payment.late_success.refund', $1)
-			`, payload); err != nil {
+			if err := notification.EnqueueTx(ctx, tx, "payment.late_success.refund", json.RawMessage(payload)); err != nil {
 				return err
 			}
 			if err := insertPaymentAudit(ctx, tx, "payment.late_success", "order", orderPublicID, map[string]any{
@@ -438,11 +436,7 @@ func insertPaymentAuditAndOutbox(ctx context.Context, tx pgx.Tx, action, targetT
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO outbox_jobs (topic, payload)
-		VALUES ($1, $2)
-	`, action, outboxPayload)
-	return err
+	return notification.EnqueueTx(ctx, tx, action, json.RawMessage(outboxPayload))
 }
 
 func insertPaymentAudit(ctx context.Context, tx pgx.Tx, action, targetType string, targetID uuid.UUID, after map[string]any) error {
