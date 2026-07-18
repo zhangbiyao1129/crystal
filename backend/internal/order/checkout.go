@@ -429,6 +429,9 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 		return CheckoutQuote{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockSQLIdempotencyKey(ctx, tx, request.UserID, "/checkout/quote", request.IdempotencyKey); err != nil {
+		return CheckoutQuote{}, err
+	}
 
 	var replayHash []byte
 	var replayStatus int
@@ -602,6 +605,9 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 		return PaymentIntentResponse{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockSQLIdempotencyKey(ctx, tx, request.UserID, "/checkout/payment-intent", request.IdempotencyKey); err != nil {
+		return PaymentIntentResponse{}, err
+	}
 
 	requestHashValue := requestHash(request)
 	var replayHash []byte
@@ -777,4 +783,11 @@ func nativeIsPhysical(value *NativeAssociation) *bool {
 		return nil
 	}
 	return &value.Physical
+}
+
+func lockSQLIdempotencyKey(ctx context.Context, tx pgx.Tx, userID int64, route, key string) error {
+	_, err := tx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+	`, fmt.Sprintf("%d:%s:%s", userID, route, key))
+	return err
 }
