@@ -34,6 +34,11 @@ type StoneInput struct {
 	ImageFileID    uuid.UUID `json:"image_file_id"`
 }
 
+type StoneListResponse struct {
+	Items      []Stone `json:"items"`
+	NextCursor *string `json:"next_cursor"`
+}
+
 type SQLAdminService struct {
 	pool *pgxpool.Pool
 }
@@ -163,6 +168,59 @@ func (s *SQLAdminService) UpdateStone(ctx context.Context, actor AdminActor, pub
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Stone{}, err
+	}
+	return result, nil
+}
+
+func (s *SQLAdminService) ListAdminStones(
+	ctx context.Context,
+	actor AdminActor,
+	cursor *uuid.UUID,
+	limit int,
+) (StoneListResponse, error) {
+	if actor.Role != "admin" {
+		return StoneListResponse{}, ErrCatalogAdminRoleRequired
+	}
+	if s == nil || s.pool == nil {
+		return StoneListResponse{}, ErrStoneNotFound
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.public_id, s.sku, s.name, s.active, s.inventory_mode::text,
+		       p.currency, p.unit_price_cents
+		FROM stones s
+		JOIN stone_prices p ON p.stone_id = s.id AND p.active_to IS NULL
+		WHERE ($1::uuid IS NULL OR s.public_id > $1)
+		ORDER BY s.public_id
+		LIMIT $2
+	`, cursor, limit+1)
+	if err != nil {
+		return StoneListResponse{}, err
+	}
+	defer rows.Close()
+	items := make([]Stone, 0, limit)
+	for rows.Next() {
+		var item Stone
+		if err := rows.Scan(
+			&item.PublicID, &item.SKU, &item.Name, &item.Active,
+			&item.InventoryMode, &item.Currency, &item.UnitPriceCents,
+		); err != nil {
+			return StoneListResponse{}, err
+		}
+		items = append(items, item)
+		if len(items) == limit {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return StoneListResponse{}, err
+	}
+	result := StoneListResponse{Items: items}
+	if len(items) == limit {
+		next := items[len(items)-1].PublicID.String()
+		result.NextCursor = &next
 	}
 	return result, nil
 }
