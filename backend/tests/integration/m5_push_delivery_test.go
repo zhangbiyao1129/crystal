@@ -8,6 +8,7 @@ import (
 
 	"github.com/zhangxiuzi/crystal/backend/internal/nativeattestation"
 	"github.com/zhangxiuzi/crystal/backend/internal/notification"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 func TestM5SQLPushDeliveryAndDeviceConfirmation(t *testing.T) {
@@ -60,8 +61,18 @@ func TestM5SQLPushDeliveryAndDeviceConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("delivery acceptance verification: %v", err)
 	}
-	if err := deliveryService.ConfirmDevice(ctx, delivery.ID, orderID, binding, acceptanceToken.Value); err != nil {
+	confirmRequest := httpx.IdempotencyRequest{
+		UserID:      fixture.userID,
+		Route:       "POST /devices/push-deliveries/" + delivery.ID.String() + "/confirm",
+		Key:         "m5-push-confirm-0001",
+		RequestHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	confirmCtx := httpx.WithIdempotencyRequest(ctx, confirmRequest)
+	if err := deliveryService.ConfirmDevice(confirmCtx, delivery.ID, orderID, binding, acceptanceToken.Value); err != nil {
 		t.Fatalf("confirm SQL delivery: %v", err)
+	}
+	if err := deliveryService.ConfirmDevice(confirmCtx, delivery.ID, orderID, binding, acceptanceToken.Value); err != nil {
+		t.Fatalf("replayed confirm SQL delivery: %v", err)
 	}
 	verified, err := deliveryService.VerifyDelivery(ctx, delivery.ID, binding)
 	if err != nil {
@@ -72,5 +83,11 @@ func TestM5SQLPushDeliveryAndDeviceConfirmation(t *testing.T) {
 	}
 	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM push_delivery_receipts WHERE delivered_at IS NOT NULL"); got != 1 {
 		t.Fatalf("delivered SQL rows = %d, want 1", got)
+	}
+	if got := queryM4Int(t, env.pool, `
+		SELECT count(*) FROM idempotency_records
+		WHERE user_id = $1 AND route = $2 AND idempotency_key = 'm5-push-confirm-0001'
+	`, fixture.userID, confirmRequest.Route); got != 1 {
+		t.Fatalf("push delivery idempotency records = %d, want 1", got)
 	}
 }

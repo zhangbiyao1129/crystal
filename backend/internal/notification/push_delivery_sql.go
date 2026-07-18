@@ -3,12 +3,14 @@ package notification
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zhangxiuzi/crystal/backend/internal/nativeattestation"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 type SQLPushDeliveryService struct {
@@ -111,6 +113,20 @@ func (s *SQLPushDeliveryService) ConfirmDevice(ctx context.Context, deliveryID, 
 	}
 	defer tx.Rollback(ctx)
 
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return err
+		}
+		if found {
+			return httpx.ReplayOrConflict(record, request.RequestHash)
+		}
+	}
+
 	var (
 		userID           int64
 		storedOrderID    uuid.UUID
@@ -120,18 +136,19 @@ func (s *SQLPushDeliveryService) ConfirmDevice(ctx context.Context, deliveryID, 
 		storedPlatform   string
 		storedDeviceHash string
 		confirmedAt      *time.Time
+		deliveredAt      *time.Time
 	)
 	err = tx.QueryRow(ctx, `
 		SELECT r.user_id, o.public_id, r.ticket_status, r.receipt_status,
 		       r.native_build_id, r.native_platform, rtrim(r.native_device_id_sha256),
-		       r.device_confirmed_at
+		       r.device_confirmed_at, r.delivered_at
 		FROM push_delivery_receipts r
 		JOIN orders o ON o.id = r.order_id
 		WHERE r.public_id = $1
 		FOR UPDATE
 	`, deliveryID).Scan(
 		&userID, &storedOrderID, &ticketStatus, &receiptStatus,
-		&storedBuildID, &storedPlatform, &storedDeviceHash, &confirmedAt,
+		&storedBuildID, &storedPlatform, &storedDeviceHash, &confirmedAt, &deliveredAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrPushDeliveryForbidden
@@ -147,24 +164,59 @@ func (s *SQLPushDeliveryService) ConfirmDevice(ctx context.Context, deliveryID, 
 		return ErrPushDeliveryForbidden
 	}
 	if confirmedAt != nil {
+		if err := savePushDeliveryIdempotency(ctx, tx, request, hasIdempotency, PushDeliveryVerificationResponse{
+			OrderID: orderID, TicketStatus: PushStatus(ticketStatus), ReceiptStatus: PushStatus(receiptStatus),
+			DeviceConfirmed: true, Delivered: deliveredAt != nil,
+			AppBuildID: storedBuildID, Platform: storedPlatform, DeviceIDSHA256: storedDeviceHash,
+		}); err != nil {
+			return err
+		}
 		return tx.Commit(ctx)
 	}
 	if _, err := s.acceptance.consumeAcceptanceTx(ctx, tx, acceptanceToken, binding, AcceptancePurposePushDeliveryConfirm); err != nil {
 		return err
 	}
 	now := s.now()
-	var deliveredAt any
+	var nextDeliveredAt any
 	if ticketStatus == string(PushStatusOK) && receiptStatus == string(PushStatusOK) {
-		deliveredAt = now
+		nextDeliveredAt = now
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE push_delivery_receipts
 		SET device_confirmed_at = $2, delivered_at = $3
 		WHERE public_id = $1 AND device_confirmed_at IS NULL
-	`, deliveryID, now, deliveredAt); err != nil {
+	`, deliveryID, now, nextDeliveredAt); err != nil {
+		return err
+	}
+	if err := savePushDeliveryIdempotency(ctx, tx, request, hasIdempotency, PushDeliveryVerificationResponse{
+		OrderID: orderID, TicketStatus: PushStatus(ticketStatus), ReceiptStatus: PushStatus(receiptStatus),
+		DeviceConfirmed: true, Delivered: nextDeliveredAt != nil,
+		AppBuildID: storedBuildID, Platform: storedPlatform, DeviceIDSHA256: storedDeviceHash,
+	}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func savePushDeliveryIdempotency(
+	ctx context.Context,
+	tx pgx.Tx,
+	request httpx.IdempotencyRequest,
+	hasIdempotency bool,
+	response PushDeliveryVerificationResponse,
+) error {
+	if !hasIdempotency {
+		return nil
+	}
+	responseBody, err := httpx.MarshalEnvelope(response, httpx.RequestID(ctx))
+	if err != nil {
+		return err
+	}
+	return httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+		RequestHash:  request.RequestHash,
+		ResponseCode: http.StatusOK,
+		ResponseBody: responseBody,
+	})
 }
 
 func (s *SQLPushDeliveryService) VerifyDelivery(ctx context.Context, deliveryID uuid.UUID, binding nativeattestation.Binding) (PushDelivery, error) {
