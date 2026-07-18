@@ -443,8 +443,12 @@ func TestM4SQLCheckoutIdempotencyAndRepriceBoundary(t *testing.T) {
 	if _, err := service.RepriceCheckout(context.Background(), conflictRequest); !errors.Is(err, order.ErrIdempotencyConflict) {
 		t.Fatalf("quote idempotency conflict error = %v, want ErrIdempotencyConflict", err)
 	}
-	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM quotes WHERE kind = 'checkout'"); got != 1 {
-		t.Fatalf("checkout quote rows = %d, want 1", got)
+	if got := queryM4Int(t, env.pool, `
+		SELECT count(*)
+		FROM idempotency_records
+		WHERE user_id = $1 AND route = '/checkout/quote' AND idempotency_key = $2
+	`, fixture.userID, quoteRequest.IdempotencyKey); got != 1 {
+		t.Fatalf("checkout quote idempotency rows = %d, want 1", got)
 	}
 
 	paymentRequest := order.PaymentIntentRequest{
