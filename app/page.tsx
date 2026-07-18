@@ -133,7 +133,7 @@ export default function Home() {
     });
   };
 
-  const useCommunityDesign = (ids: string[]) => {
+  const loadCommunityDesign = (ids: string[]) => {
     setSelected(ids as StoneId[]);
     document.querySelector("#studio")?.scrollIntoView({ behavior: "smooth", block: "start" });
     setToast(copy(language, "Design loaded into your studio.", "灵感已载入设计器。"));
@@ -355,7 +355,7 @@ export default function Home() {
                 })}
               </div>
               <div className="community-copy"><span>{copy(language, "Designed by", "设计来自")} {design.by}</span><h3>{design.name}</h3><p>{design.likes} {copy(language, "appreciations", "次喜欢")}</p></div>
-              <button className="quiet-button" type="button" onClick={() => useCommunityDesign(design.stones)}>{copy(language, "Make it mine", "复刻灵感")}</button>
+              <button className="quiet-button" type="button" onClick={() => loadCommunityDesign(design.stones)}>{copy(language, "Make it mine", "复刻灵感")}</button>
             </article>
           ))}
         </div>
