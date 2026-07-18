@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestRefundReconciliationWorkerRunsImmediatelyAndOnTicker(t *testing.T) {
+func TestRefundReconciliationWorkerRunsEveryMinute(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
