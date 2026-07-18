@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zhangxiuzi/crystal/backend/internal/fulfillment"
 	"github.com/zhangxiuzi/crystal/backend/internal/nativeattestation"
@@ -217,6 +219,136 @@ func TestM4SQLInventoryExpiryAndFulfillment(t *testing.T) {
 	}
 }
 
+func TestM4SQLConcurrentInventoryAndCheckoutIdempotency(t *testing.T) {
+	t.Run("inventory reservation", func(t *testing.T) {
+		env := newM4TestEnv(t)
+		fixture := seedM4Fixture(t, env.pool, 1)
+		firstOrderID, _ := insertM4Order(t, env.pool, fixture, "pending_payment", 100)
+		secondOrderID, _ := insertM4Order(t, env.pool, fixture, "pending_payment", 100)
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		var group sync.WaitGroup
+		for _, orderID := range []int64{firstOrderID, secondOrderID} {
+			group.Add(1)
+			go func(orderID int64) {
+				defer group.Done()
+				<-start
+				_, err := order.NewSQLInventoryRepository(env.pool).Reserve(context.Background(), orderID, []order.ReservationLine{{
+					StoneID: fixture.stoneID, Quantity: 1, Mode: order.InventoryFinite,
+				}}, time.Now().Add(30*time.Minute))
+				results <- err
+			}(orderID)
+		}
+		close(start)
+		group.Wait()
+		close(results)
+		successes, unavailable := 0, 0
+		for err := range results {
+			switch {
+			case err == nil:
+				successes++
+			case errors.Is(err, order.ErrInventoryUnavailable):
+				unavailable++
+			default:
+				t.Fatalf("concurrent reservation error = %v", err)
+			}
+		}
+		if successes != 1 || unavailable != 1 {
+			t.Fatalf("concurrent reservations successes=%d unavailable=%d, want 1/1", successes, unavailable)
+		}
+		if got := queryM4Int(t, env.pool, "SELECT reserved FROM inventory WHERE stone_id = $1", fixture.stoneID); got != 1 {
+			t.Fatalf("concurrent reserved inventory = %d, want 1", got)
+		}
+	})
+
+	t.Run("checkout idempotency", func(t *testing.T) {
+		env := newM4TestEnv(t)
+		fixture := seedM4Fixture(t, env.pool, 10)
+		cartID, addressID, _, _ := insertM4CheckoutQuote(t, env.pool, fixture)
+		paymentProvider := &m4PaymentProvider{}
+		service := order.NewSQLCheckoutService(env.pool, tax.NewFakeProvider(25, "m4-tax-concurrent"), paymentProvider, time.Now)
+		quoteRequest := order.CheckoutQuoteRequest{
+			UserID: fixture.userID, CartID: cartID, AddressID: addressID,
+			IdempotencyKey: "m4-concurrent-quote-key",
+		}
+		start := make(chan struct{})
+		quotes := make(chan order.CheckoutQuote, 2)
+		quoteErrors := make(chan error, 2)
+		var group sync.WaitGroup
+		for range 2 {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				<-start
+				value, err := service.RepriceCheckout(context.Background(), quoteRequest)
+				quotes <- value
+				quoteErrors <- err
+			}()
+		}
+		close(start)
+		group.Wait()
+		close(quotes)
+		close(quoteErrors)
+		var quoteID uuid.UUID
+		for err := range quoteErrors {
+			if err != nil {
+				t.Fatalf("concurrent checkout quote error = %v", err)
+			}
+		}
+		for value := range quotes {
+			if quoteID == uuid.Nil {
+				quoteID = value.ID
+			} else if value.ID != quoteID {
+				t.Fatalf("concurrent quote IDs differ: %s and %s", quoteID, value.ID)
+			}
+		}
+
+		paymentRequest := order.PaymentIntentRequest{
+			UserID: fixture.userID, CartID: cartID, AddressID: addressID,
+			QuoteID: quoteID, IdempotencyKey: "m4-concurrent-payment-key",
+		}
+		start = make(chan struct{})
+		payments := make(chan order.PaymentIntentResponse, 2)
+		paymentErrors := make(chan error, 2)
+		for range 2 {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				<-start
+				value, err := service.CreatePaymentIntent(context.Background(), paymentRequest)
+				payments <- value
+				paymentErrors <- err
+			}()
+		}
+		close(start)
+		group.Wait()
+		close(payments)
+		close(paymentErrors)
+		var payment order.PaymentIntentResponse
+		for err := range paymentErrors {
+			if err != nil {
+				t.Fatalf("concurrent payment intent error = %v", err)
+			}
+		}
+		for value := range payments {
+			if payment.OrderID == uuid.Nil {
+				payment = value
+			} else if value != payment {
+				t.Fatalf("concurrent payment responses differ: %+v and %+v", payment, value)
+			}
+		}
+		if paymentProvider.Calls() != 1 {
+			t.Fatalf("concurrent provider calls = %d, want 1", paymentProvider.Calls())
+		}
+		if got := queryM4Int(t, env.pool, "SELECT count(*) FROM orders"); got != 1 {
+			t.Fatalf("concurrent orders = %d, want 1", got)
+		}
+		if got := queryM4Int(t, env.pool, "SELECT count(*) FROM payment_attempts"); got != 1 {
+			t.Fatalf("concurrent payment attempts = %d, want 1", got)
+		}
+	})
+}
+
 func queryM4Int(t *testing.T, pool *pgxpool.Pool, query string, args ...any) int {
 	t.Helper()
 	var value int
@@ -407,18 +539,33 @@ func TestM4SQLNativeAttestationLifecycle(t *testing.T) {
 }
 
 type m4PaymentProvider struct {
+	mu    sync.Mutex
 	calls int
 }
 
 func (p *m4PaymentProvider) Create(context.Context, string, int64) (order.PaymentIntentResult, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.calls++
 	return order.PaymentIntentResult{ProviderID: "pi_m4_fake", ClientSecret: "secret_m4_fake", AmountCents: 100}, nil
+}
+
+func (p *m4PaymentProvider) Calls() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
 }
 
 func TestM4SQLCheckoutIdempotencyAndRepriceBoundary(t *testing.T) {
 	env := newM4TestEnv(t)
 	fixture := seedM4Fixture(t, env.pool, 10)
 	cartID, addressID, _, _ := insertM4CheckoutQuote(t, env.pool, fixture)
+	if _, err := env.pool.Exec(context.Background(), `
+		INSERT INTO stone_prices (stone_id, currency, unit_price_cents, active_from)
+		VALUES ($1, 'USD', 900, now())
+	`, fixture.stoneID); err != nil {
+		t.Fatalf("reprice current stone price: %v", err)
+	}
 	paymentProvider := &m4PaymentProvider{}
 	service := order.NewSQLCheckoutService(env.pool, tax.NewFakeProvider(25, "m4-tax"), paymentProvider, time.Now)
 	quoteRequest := order.CheckoutQuoteRequest{
@@ -455,6 +602,32 @@ func TestM4SQLCheckoutIdempotencyAndRepriceBoundary(t *testing.T) {
 		UserID: fixture.userID, CartID: cartID, AddressID: addressID,
 		QuoteID: firstQuote.ID, IdempotencyKey: "m4-payment-intent-key",
 	}
+	attestationNow := time.Now().UTC()
+	attestationBinding := nativeattestation.Binding{
+		UserID: fixture.userID, BuildID: "m4-checkout-build", Platform: "ios",
+		DeviceIDHash: strings.Repeat("c", 64), Physical: true,
+	}
+	attestationService := nativeattestation.NewSQLService(env.pool, m4AttestationVerifier{}, func() time.Time {
+		return attestationNow
+	})
+	challenge, err := attestationService.IssueChallenge(context.Background(), attestationBinding)
+	if err != nil {
+		t.Fatalf("issue checkout attestation challenge: %v", err)
+	}
+	token, err := attestationService.Verify(context.Background(), challenge.ID, attestationBinding, "m4-checkout-proof")
+	if err != nil {
+		t.Fatalf("verify checkout attestation challenge: %v", err)
+	}
+	service.SetNativeAttestationTxConsumer(func(ctx context.Context, tx pgx.Tx, value string, binding order.NativeAssociation, quoteID uuid.UUID) error {
+		return attestationService.ConsumeTx(ctx, tx, value, nativeattestation.Binding{
+			UserID: binding.UserID, BuildID: binding.BuildID, Platform: binding.Platform,
+			DeviceIDHash: binding.DeviceIDHash, Physical: binding.Physical,
+		}, quoteID)
+	})
+	paymentRequest.Native = &order.NativeAssociation{
+		UserID: fixture.userID, BuildID: attestationBinding.BuildID, Platform: attestationBinding.Platform,
+		DeviceIDHash: attestationBinding.DeviceIDHash, Physical: true, AttestationToken: token.Value,
+	}
 	firstPayment, err := service.CreatePaymentIntent(context.Background(), paymentRequest)
 	if err != nil {
 		t.Fatalf("create payment intent: %v", err)
@@ -463,8 +636,8 @@ func TestM4SQLCheckoutIdempotencyAndRepriceBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replay payment intent: %v", err)
 	}
-	if firstPayment != secondPayment || paymentProvider.calls != 1 {
-		t.Fatalf("payment replay first=%+v second=%+v provider_calls=%d", firstPayment, secondPayment, paymentProvider.calls)
+	if firstPayment != secondPayment || paymentProvider.Calls() != 1 {
+		t.Fatalf("payment replay first=%+v second=%+v provider_calls=%d", firstPayment, secondPayment, paymentProvider.Calls())
 	}
 	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM orders"); got != 1 {
 		t.Fatalf("order rows = %d, want 1", got)
@@ -474,6 +647,21 @@ func TestM4SQLCheckoutIdempotencyAndRepriceBoundary(t *testing.T) {
 	}
 	if got := queryM4String(t, env.pool, "SELECT status::text FROM payment_attempts LIMIT 1"); got != "requires_payment" {
 		t.Fatalf("payment attempt status = %q, want requires_payment", got)
+	}
+	var nativeBuild, nativePlatform, nativeDevice string
+	var nativePhysical bool
+	if err := env.pool.QueryRow(context.Background(), `
+		SELECT native_build_id, native_platform, native_device_id_hash, native_is_physical
+		FROM orders WHERE public_id = $1
+	`, firstPayment.OrderID).Scan(&nativeBuild, &nativePlatform, &nativeDevice, &nativePhysical); err != nil {
+		t.Fatalf("read native order association: %v", err)
+	}
+	if nativeBuild != attestationBinding.BuildID || nativePlatform != attestationBinding.Platform ||
+		strings.TrimSpace(nativeDevice) != attestationBinding.DeviceIDHash || !nativePhysical {
+		t.Fatalf("native order association = %q/%q/%q/%t, want checkout binding", nativeBuild, nativePlatform, nativeDevice, nativePhysical)
+	}
+	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM native_attestations WHERE consumed_at IS NOT NULL AND checkout_quote_public_id = $1", firstQuote.ID); got != 1 {
+		t.Fatalf("consumed checkout attestation rows = %d, want 1", got)
 	}
 }
 
@@ -570,6 +758,12 @@ func TestM4SQLWebhookAndRefundLifecycle(t *testing.T) {
 	if got := queryM4String(t, env.pool, "SELECT status::text FROM orders WHERE id = $1", cancelledOrderID); got != "cancelled" {
 		t.Fatalf("cancelled order status = %q, want cancelled", got)
 	}
+	if got := queryM4String(t, env.pool, "SELECT status::text FROM inventory_reservations WHERE order_id = $1", cancelledOrderID); got != "released" {
+		t.Fatalf("cancelled reservation status = %q, want released", got)
+	}
+	if got := queryM4Int(t, env.pool, "SELECT reserved FROM inventory WHERE stone_id = $1", fixture.stoneID); got != 0 {
+		t.Fatalf("reserved inventory after cancellation = %d, want 0", got)
+	}
 
 	failedRefund := createM4Refund(t, env.pool, fixture, 100, "m4-refund-failed-key", "failed refund")
 	replayed, err := payment.NewSQLRefundService(env.pool).CreateRefund(context.Background(), payment.RefundRequest{
@@ -598,8 +792,12 @@ func TestM4SQLWebhookAndRefundLifecycle(t *testing.T) {
 	if got := queryM4String(t, env.pool, "SELECT status::text FROM refunds WHERE public_id = $1", failedRefund.ID); got != "failed" {
 		t.Fatalf("failed refund status = %q, want failed", got)
 	}
+	if got := queryM4String(t, env.pool, "SELECT last_provider_error_code FROM refunds WHERE public_id = $1", failedRefund.ID); got != "card_declined" {
+		t.Fatalf("failed refund provider error = %q, want card_declined", got)
+	}
 
 	successRefund := createM4Refund(t, env.pool, fixture, 100, "m4-refund-success-key", "successful refund")
+	successBeforeRestore := queryM4Int(t, env.pool, "SELECT on_hand FROM inventory WHERE stone_id = $1", fixture.stoneID)
 	successCount, err := payment.RunSQLRefundReconciliationOnce(context.Background(), env.pool, m4RefundProvider{
 		results: map[string]payment.RefundProviderResult{
 			successRefund.ProviderIdempotencyKey: {
@@ -612,6 +810,27 @@ func TestM4SQLWebhookAndRefundLifecycle(t *testing.T) {
 	}
 	if got := queryM4String(t, env.pool, "SELECT status::text FROM refunds WHERE public_id = $1", successRefund.ID); got != "succeeded" {
 		t.Fatalf("successful refund status = %q, want succeeded", got)
+	}
+	if got := queryM4String(t, env.pool, "SELECT stripe_refund_id FROM refunds WHERE public_id = $1", successRefund.ID); got != "re_m4_success" {
+		t.Fatalf("successful refund provider ID = %q, want re_m4_success", got)
+	}
+	if got := queryM4String(t, env.pool, "SELECT stripe_tax_refund_transaction_id FROM refunds WHERE public_id = $1", successRefund.ID); got != "tax_re_m4" {
+		t.Fatalf("successful refund tax ID = %q, want tax_re_m4", got)
+	}
+	if got := queryM4Int(t, env.pool, "SELECT on_hand FROM inventory WHERE stone_id = $1", fixture.stoneID); got != successBeforeRestore+1 {
+		t.Fatalf("inventory after successful reconciliation = %d, want %d", got, successBeforeRestore+1)
+	}
+	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM outbox_jobs WHERE topic = 'refund.succeeded'"); got != 1 {
+		t.Fatalf("refund success outbox rows = %d, want 1", got)
+	}
+
+	unknownRefund := createM4Refund(t, env.pool, fixture, 100, "m4-refund-unknown-key", "unknown refund")
+	unknownCount, err := payment.RunSQLRefundReconciliationOnce(context.Background(), env.pool, m4RefundProvider{})
+	if err != nil || unknownCount != 0 {
+		t.Fatalf("unknown refund reconciliation count=%d err=%v, want 0/nil", unknownCount, err)
+	}
+	if got := queryM4String(t, env.pool, "SELECT status::text FROM refunds WHERE public_id = $1", unknownRefund.ID); got != "submitted" {
+		t.Fatalf("unknown refund status = %q, want submitted", got)
 	}
 
 	webhookRefund := createM4Refund(t, env.pool, fixture, 100, "m4-refund-webhook-key", "webhook refund")
@@ -626,10 +845,23 @@ func TestM4SQLWebhookAndRefundLifecycle(t *testing.T) {
 	if err := webhooks.Process(context.Background(), refundEvent); err != nil {
 		t.Fatalf("replay refund webhook: %v", err)
 	}
+	afterFirstWebhook := queryM4Int(t, env.pool, "SELECT on_hand FROM inventory WHERE stone_id = $1", fixture.stoneID)
+	if err := webhooks.Process(context.Background(), payment.Event{
+		ID: "evt_m4_refund_other", Type: payment.EventRefundSucceeded, RefundID: webhookRefund.ID,
+		StripeRefundID: "re_m4_webhook", RawPayload: []byte(`{"type":"refund.succeeded","duplicate":true}`),
+	}); err != nil {
+		t.Fatalf("process refund webhook with different event ID: %v", err)
+	}
 	if got := queryM4Int(t, env.pool, "SELECT on_hand FROM inventory WHERE stone_id = $1", fixture.stoneID); got != beforeRestore+1 {
 		t.Fatalf("inventory after refund webhook = %d, want %d", got, beforeRestore+1)
 	}
+	if afterFirstWebhook != beforeRestore+1 {
+		t.Fatalf("inventory after first refund webhook = %d, want %d", afterFirstWebhook, beforeRestore+1)
+	}
 	if got := queryM4String(t, env.pool, "SELECT status::text FROM refunds WHERE public_id = $1", webhookRefund.ID); got != "succeeded" {
 		t.Fatalf("webhook refund status = %q, want succeeded", got)
+	}
+	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM outbox_jobs WHERE topic = 'refund.succeeded'"); got != 2 {
+		t.Fatalf("refund success outbox rows after reconciliation and webhook = %d, want 2", got)
 	}
 }
