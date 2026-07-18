@@ -70,20 +70,39 @@ func TestM3SQLCommerceFlow(t *testing.T) {
 	otherPublicID := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abe")
 	filePublicID := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abd")
 	stonePublicID := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abf")
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO users (public_id, clerk_user_id) VALUES ($1, 'm3-owner'), ($2, 'm3-other');
-		INSERT INTO uploaded_files (
-			public_id, user_id, object_key, content_type, content_length, sha256,
-			status, expires_at, uploaded_at
-		) VALUES ($3, 1, 'm3-image', 'image/png', 10, repeat('a', 64),
-		          'uploaded', now() + interval '1 hour', now());
-		INSERT INTO stones (public_id, sku, name, inventory_mode, image_file_id)
-		VALUES ($4, 'm3-stone', 'M3 Stone', 'finite', 1);
-		INSERT INTO stone_prices (stone_id, currency, unit_price_cents, active_from)
-		VALUES (1, 'USD', 100, now());
-		INSERT INTO inventory (stone_id, on_hand) VALUES (1, 100);
-	`, ownerPublicID, otherPublicID, filePublicID, stonePublicID); err != nil {
-		t.Fatalf("seed M3 data: %v", err)
+	seedStatements := []struct {
+		query string
+		args  []any
+	}{
+		{
+			query: `INSERT INTO users (public_id, clerk_user_id) VALUES ($1, 'm3-owner'), ($2, 'm3-other')`,
+			args:  []any{ownerPublicID, otherPublicID},
+		},
+		{
+			query: `INSERT INTO uploaded_files (
+				public_id, user_id, object_key, content_type, content_length, sha256,
+				status, expires_at, uploaded_at
+			) VALUES ($1, 1, 'm3-image', 'image/png', 10, repeat('a', 64),
+			          'uploaded', now() + interval '1 hour', now())`,
+			args: []any{filePublicID},
+		},
+		{
+			query: `INSERT INTO stones (public_id, sku, name, inventory_mode, image_file_id)
+				VALUES ($1, 'm3-stone', 'M3 Stone', 'finite', 1)`,
+			args: []any{stonePublicID},
+		},
+		{
+			query: `INSERT INTO stone_prices (stone_id, currency, unit_price_cents, active_from)
+				VALUES (1, 'USD', 100, now())`,
+		},
+		{
+			query: `INSERT INTO inventory (stone_id, on_hand) VALUES (1, 100)`,
+		},
+	}
+	for _, statement := range seedStatements {
+		if _, err := pool.Exec(ctx, statement.query, statement.args...); err != nil {
+			t.Fatalf("seed M3 data: %v", err)
+		}
 	}
 
 	designService := design.NewService(design.NewSQLRepository(pool))
@@ -114,11 +133,15 @@ func TestM3SQLCommerceFlow(t *testing.T) {
 
 	if _, err := pool.Exec(ctx, `
 		UPDATE stone_prices SET active_to = now()
-		WHERE stone_id = 1 AND active_to IS NULL;
-		INSERT INTO stone_prices (stone_id, currency, unit_price_cents, active_from)
-		VALUES (1, 'USD', 900, now());
+		WHERE stone_id = 1 AND active_to IS NULL
 	`); err != nil {
-		t.Fatalf("change active price: %v", err)
+		t.Fatalf("close active price: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO stone_prices (stone_id, currency, unit_price_cents, active_from)
+		VALUES (1, 'USD', 900, now())
+	`); err != nil {
+		t.Fatalf("insert replacement price: %v", err)
 	}
 	reloadedQuote, err := quoteService.Get(ctx, 1, savedQuote.PublicID)
 	if err != nil {
