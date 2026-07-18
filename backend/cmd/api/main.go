@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/admin"
 	"github.com/zhangxiuzi/crystal/backend/internal/auth"
 	"github.com/zhangxiuzi/crystal/backend/internal/cart"
 	"github.com/zhangxiuzi/crystal/backend/internal/catalog"
@@ -102,6 +103,8 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 	}, nil)
 	pushTokenService := notification.NewSQLDeviceTokenService(pool, nil)
 	pushDeliveryService := notification.NewSQLPushDeliveryService(pool, acceptanceService, nil)
+	adminService := admin.NewSQLService(pool)
+	statusService := order.NewSQLAdminStatusService(pool)
 	checkoutService.SetNativeAttestationTxConsumer(func(ctx context.Context, tx pgx.Tx, token string, association order.NativeAssociation, quoteID uuid.UUID) error {
 		return attestationService.ConsumeTx(ctx, tx, token, nativeattestation.Binding{
 			UserID:       association.UserID,
@@ -130,6 +133,8 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 		protected(withMiddleware(notification.NativeAcceptanceRoutes(acceptanceService), idempotencyMiddleware), protectedMiddleware),
 		protected(withMiddleware(notification.PushDeliveryRoutes(pushDeliveryService), idempotencyMiddleware), protectedMiddleware),
 		protected(order.OrderRoutes(order.NewSQLOrderQueryService(pool)), protectedMiddleware),
+		protected(withMiddleware(withMiddleware(admin.Routes(adminService, adminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
+		protected(withMiddleware(order.AdminStatusRoutes(statusService), idempotencyMiddleware), protectedMiddleware),
 	)
 	if webhookSecret := strings.TrimSpace(os.Getenv("AURA_STRIPE_WEBHOOK_SECRET")); webhookSecret != "" {
 		extraRoutes = append(extraRoutes, httpx.Mount(

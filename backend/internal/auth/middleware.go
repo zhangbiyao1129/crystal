@@ -86,3 +86,8 @@ func UserFromContext(ctx context.Context) (*LocalUser, bool) {
 	u, ok := ctx.Value(userContextKey).(*LocalUser)
 	return u, ok
 }
+
+// WithUserContext 为内部组合和测试写入已确认的本地用户身份。
+func WithUserContext(ctx context.Context, user *LocalUser) context.Context {
+	return context.WithValue(ctx, userContextKey, user)
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,19 @@ type UserResponse struct {
 	ID    uuid.UUID `json:"id"`
 	Email *string   `json:"email"`
 	Role  string    `json:"role"`
+}
+
+type AuditLog struct {
+	ID             uuid.UUID  `json:"id"`
+	Action         string     `json:"action"`
+	TargetType     string     `json:"target_type"`
+	TargetPublicID *uuid.UUID `json:"target_public_id"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
+type AuditLogListResponse struct {
+	Items      []AuditLog `json:"items"`
+	NextCursor *string    `json:"next_cursor"`
 }
 
 type SQLService struct {
@@ -154,6 +168,55 @@ func (s *SQLService) ChangeRole(
 		return UserResponse{}, err
 	}
 	return result, nil
+}
+
+func (s *SQLService) ListAuditLogs(
+	ctx context.Context,
+	actor Actor,
+	cursor *uuid.UUID,
+	limit int,
+) (AuditLogListResponse, error) {
+	if actor.Role != "admin" {
+		return AuditLogListResponse{}, ErrAdminRoleRequired
+	}
+	if s == nil || s.pool == nil {
+		return AuditLogListResponse{}, errors.New("audit log unavailable")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT public_id, action, target_type, target_public_id, created_at
+		FROM audit_logs
+		WHERE ($1::uuid IS NULL OR public_id > $1)
+		ORDER BY public_id
+		LIMIT $2
+	`, cursor, limit+1)
+	if err != nil {
+		return AuditLogListResponse{}, err
+	}
+	defer rows.Close()
+
+	items := make([]AuditLog, 0, limit)
+	for rows.Next() {
+		var item AuditLog
+		if err := rows.Scan(&item.ID, &item.Action, &item.TargetType, &item.TargetPublicID, &item.CreatedAt); err != nil {
+			return AuditLogListResponse{}, err
+		}
+		items = append(items, item)
+		if len(items) == limit {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return AuditLogListResponse{}, err
+	}
+	response := AuditLogListResponse{Items: items}
+	if len(items) == limit {
+		next := items[len(items)-1].ID.String()
+		response.NextCursor = &next
+	}
+	return response, nil
 }
 
 func validRole(role string) bool {
