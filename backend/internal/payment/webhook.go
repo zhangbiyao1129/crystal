@@ -21,9 +21,11 @@ const (
 type EventType string
 
 const (
-	EventSucceeded EventType = "payment_intent.succeeded"
-	EventFailed    EventType = "payment_intent.payment_failed"
-	EventCanceled  EventType = "payment_intent.canceled"
+	EventSucceeded       EventType = "payment_intent.succeeded"
+	EventFailed          EventType = "payment_intent.payment_failed"
+	EventCanceled        EventType = "payment_intent.canceled"
+	EventRefundSucceeded EventType = "refund.succeeded"
+	EventRefundFailed    EventType = "refund.failed"
 )
 
 type PaymentStatus string
@@ -41,6 +43,8 @@ type Event struct {
 	Type            EventType
 	OrderID         string
 	PaymentIntentID string
+	RefundID        string
+	StripeRefundID  string
 }
 
 type OrderState struct {
@@ -193,6 +197,9 @@ func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
 	if err != nil {
 		return err
 	}
+	if event.Type == EventRefundSucceeded || event.Type == EventRefundFailed {
+		return s.processSQLRefundEvent(ctx, tx, eventID, event)
+	}
 
 	var paymentAttemptID, orderID int64
 	var paymentStatus, orderStatus string
@@ -276,6 +283,88 @@ func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
 		return errors.New("unsupported webhook event")
 	}
 
+	if _, err := tx.Exec(ctx, `UPDATE webhook_events SET processed_at = now() WHERE id = $1`, eventID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *SQLWebhookService) processSQLRefundEvent(ctx context.Context, tx pgx.Tx, eventID int64, event Event) error {
+	var refundInternalID, orderID int64
+	var status string
+	var restoreInventory bool
+	if err := tx.QueryRow(ctx, `
+		SELECT r.id, r.order_id, r.status::text, r.restore_inventory
+		FROM refunds r
+		WHERE r.public_id = $1
+		FOR UPDATE
+	`, event.RefundID).Scan(&refundInternalID, &orderID, &status, &restoreInventory); err != nil {
+		return err
+	}
+	if event.Type == EventRefundFailed {
+		if status != RefundSucceeded {
+			if _, err := tx.Exec(ctx, `
+				UPDATE refunds
+				SET status = 'failed', updated_at = now()
+				WHERE id = $1 AND status <> 'succeeded'
+			`, refundInternalID); err != nil {
+				return err
+			}
+		}
+	} else if status != RefundSucceeded {
+		if _, err := tx.Exec(ctx, `
+			UPDATE refunds
+			SET status = 'succeeded', stripe_refund_id = $2, updated_at = now()
+			WHERE id = $1 AND status <> 'succeeded'
+		`, refundInternalID, event.StripeRefundID); err != nil {
+			return err
+		}
+		if restoreInventory {
+			rows, err := tx.Query(ctx, `
+				SELECT stone_id, quantity
+				FROM order_items
+				WHERE order_id = $1 AND inventory_mode = 'finite'
+				FOR UPDATE
+			`, orderID)
+			if err != nil {
+				return err
+			}
+			type orderItem struct {
+				stoneID  int64
+				quantity int
+			}
+			items := make([]orderItem, 0)
+			for rows.Next() {
+				var item orderItem
+				if err := rows.Scan(&item.stoneID, &item.quantity); err != nil {
+					rows.Close()
+					return err
+				}
+				items = append(items, item)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+			for _, item := range items {
+				if _, err := tx.Exec(ctx, `
+					UPDATE inventory
+					SET on_hand = on_hand + $2, version = version + 1
+					WHERE stone_id = $1
+				`, item.stoneID, item.quantity); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE orders
+			SET status = 'refunded', updated_at = now()
+			WHERE id = $1 AND status IN ('paid', 'in_production', 'shipped', 'delivered')
+		`, orderID); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(ctx, `UPDATE webhook_events SET processed_at = now() WHERE id = $1`, eventID); err != nil {
 		return err
 	}

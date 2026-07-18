@@ -42,6 +42,8 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Object struct {
 				OrderID         string `json:"order_id"`
 				PaymentIntentID string `json:"payment_intent_id"`
+				RefundID        string `json:"refund_id"`
+				StripeRefundID  string `json:"stripe_refund_id"`
 			} `json:"object"`
 		} `json:"data"`
 	}
@@ -51,6 +53,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.service.Process(r.Context(), Event{
 		ID: input.ID, Type: input.Type, OrderID: input.Data.Object.OrderID, PaymentIntentID: input.Data.Object.PaymentIntentID,
+		RefundID: input.Data.Object.RefundID, StripeRefundID: input.Data.Object.StripeRefundID,
 	}); err != nil {
 		httpx.WriteErrorCode(w, r, http.StatusInternalServerError, "INTERNAL", "webhook processing failed")
 		return
