@@ -59,3 +59,44 @@ func TestMissingBearerToken(t *testing.T) {
 		t.Fatal("upsert must not run when bearer token missing/invalid")
 	}
 }
+
+func TestAdminRoleRequired(t *testing.T) {
+	guarded := RequireRole("admin")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// customer 触达 admin 路由 → 403
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/admin/orders", nil)
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &LocalUser{Role: "customer"}))
+	guarded.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("customer -> admin: status=%d, want 403", rec.Code)
+	}
+
+	// operator 也不足以触达 admin → 403
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/admin/orders", nil)
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &LocalUser{Role: "operator"}))
+	guarded.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("operator -> admin: status=%d, want 403", rec.Code)
+	}
+
+	// admin 通过 → 200
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/admin/orders", nil)
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &LocalUser{Role: "admin"}))
+	guarded.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin -> admin: status=%d, want 200", rec.Code)
+	}
+
+	// 无用户上下文（未认证）→ 401
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/admin/orders", nil)
+	guarded.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no user -> admin: status=%d, want 401", rec.Code)
+	}
+}
