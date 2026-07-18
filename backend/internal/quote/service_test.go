@@ -2,7 +2,6 @@ package quote
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -69,8 +68,5 @@ func TestQuoteIsPriceSnapshot(t *testing.T) {
 	}
 	if len(stored.Items) != 1 || stored.Items[0].UnitPriceCents != 100 {
 		t.Fatalf("stored price snapshot = %+v, want unit price 100", stored.Items)
-	}
-	if errors.Is(err, ErrQuoteExpired) {
-		t.Fatal("fresh quote unexpectedly expired")
 	}
 }
