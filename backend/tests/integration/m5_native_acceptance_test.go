@@ -10,6 +10,7 @@ import (
 
 	"github.com/zhangxiuzi/crystal/backend/internal/nativeattestation"
 	"github.com/zhangxiuzi/crystal/backend/internal/notification"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 type m5AcceptanceVerifier struct{}
@@ -59,6 +60,68 @@ func TestM5SQLNativeAcceptanceLifecycle(t *testing.T) {
 	}
 	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM native_acceptance_attestations WHERE verified_at IS NOT NULL AND consumed_at IS NOT NULL"); got != 1 {
 		t.Fatalf("verified and consumed acceptance rows = %d, want 1", got)
+	}
+}
+
+func TestM5SQLNativeAcceptanceIdempotencyReplaysIssueAndVerify(t *testing.T) {
+	env := newM4TestEnv(t)
+	applyM5NativeAcceptanceMigration(t, env)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 18, 14, 45, 0, 0, time.UTC)
+	service := notification.NewSQLNativeAcceptanceService(env.pool, m5AcceptanceVerifier{}, func() time.Time { return now })
+	userID := insertM5UploadUser(t, env, "m5-native-idempotency")
+	binding := nativeattestation.Binding{
+		UserID:       userID,
+		BuildID:      "ios-preview-20260718",
+		Platform:     "ios",
+		DeviceIDHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Physical:     true,
+	}
+	issueRequest := httpx.IdempotencyRequest{
+		UserID:      userID,
+		Route:       "POST /native/acceptance-attestations/challenge",
+		Key:         "m5-native-issue-0001",
+		RequestHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	issueCtx := httpx.WithIdempotencyRequest(ctx, issueRequest)
+	firstChallenge, err := service.IssueChallenge(issueCtx, binding, notification.AcceptancePurposeLoginProbe)
+	if err != nil {
+		t.Fatalf("first issue acceptance challenge: %v", err)
+	}
+	secondChallenge, err := service.IssueChallenge(issueCtx, binding, notification.AcceptancePurposeLoginProbe)
+	if err != nil {
+		t.Fatalf("replayed issue acceptance challenge: %v", err)
+	}
+	if secondChallenge.ID != firstChallenge.ID || secondChallenge.Secret != firstChallenge.Secret {
+		t.Fatalf("replayed challenge = %+v, want %+v", secondChallenge, firstChallenge)
+	}
+
+	verifyRequest := httpx.IdempotencyRequest{
+		UserID:      userID,
+		Route:       "POST /native/acceptance-attestations/verify",
+		Key:         "m5-native-verify-0001",
+		RequestHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	}
+	verifyCtx := httpx.WithIdempotencyRequest(ctx, verifyRequest)
+	firstToken, err := service.Verify(verifyCtx, firstChallenge.ID, binding, notification.AcceptancePurposeLoginProbe, "proof-value")
+	if err != nil {
+		t.Fatalf("first verify acceptance challenge: %v", err)
+	}
+	secondToken, err := service.Verify(verifyCtx, firstChallenge.ID, binding, notification.AcceptancePurposeLoginProbe, "proof-value")
+	if err != nil {
+		t.Fatalf("replayed verify acceptance challenge: %v", err)
+	}
+	if secondToken.Value != firstToken.Value || !secondToken.ExpiresAt.Equal(firstToken.ExpiresAt) {
+		t.Fatalf("replayed token = %+v, want %+v", secondToken, firstToken)
+	}
+	if got := queryM4Int(t, env.pool, `
+		SELECT count(*) FROM idempotency_records
+		WHERE user_id = $1 AND route IN (
+			'POST /native/acceptance-attestations/challenge',
+			'POST /native/acceptance-attestations/verify'
+		)
+	`, userID); got != 2 {
+		t.Fatalf("native acceptance idempotency records = %d, want 2", got)
 	}
 }
 

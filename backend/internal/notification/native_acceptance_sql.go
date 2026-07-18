@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zhangxiuzi/crystal/backend/internal/nativeattestation"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 type SQLNativeAcceptanceService struct {
@@ -37,6 +39,27 @@ func (s *SQLNativeAcceptanceService) IssueChallenge(ctx context.Context, binding
 		return AcceptanceChallenge{}, err
 	}
 	defer tx.Rollback(ctx)
+
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return AcceptanceChallenge{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return AcceptanceChallenge{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return AcceptanceChallenge{}, err
+			}
+			var challenge AcceptanceChallenge
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &challenge); err != nil {
+				return AcceptanceChallenge{}, err
+			}
+			return challenge, nil
+		}
+	}
 
 	lockKey := fmt.Sprintf("%d:%s:%s:%s:%s", binding.UserID, purpose, binding.BuildID, binding.Platform, binding.DeviceIDHash)
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
@@ -76,6 +99,19 @@ func (s *SQLNativeAcceptanceService) IssueChallenge(ctx context.Context, binding
 		binding.DeviceIDHash, nativeattestation.HashToken(challenge.Secret), challenge.ExpiresAt); err != nil {
 		return AcceptanceChallenge{}, err
 	}
+	if hasIdempotency {
+		responseBody, err := httpx.MarshalEnvelope(challenge, httpx.RequestID(ctx))
+		if err != nil {
+			return AcceptanceChallenge{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusCreated,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return AcceptanceChallenge{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return AcceptanceChallenge{}, err
 	}
@@ -94,6 +130,27 @@ func (s *SQLNativeAcceptanceService) Verify(ctx context.Context, challengeID uui
 		return AcceptanceToken{}, err
 	}
 	defer tx.Rollback(ctx)
+
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return AcceptanceToken{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return AcceptanceToken{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return AcceptanceToken{}, err
+			}
+			var token AcceptanceToken
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &token); err != nil {
+				return AcceptanceToken{}, err
+			}
+			return token, nil
+		}
+	}
 
 	var (
 		storedBinding nativeattestation.Binding
@@ -152,15 +209,29 @@ func (s *SQLNativeAcceptanceService) Verify(ctx context.Context, challengeID uui
 	`, challengeID, now, nativeattestation.HashToken(proof), nativeattestation.HashToken(tokenID.String())); err != nil {
 		return AcceptanceToken{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return AcceptanceToken{}, err
-	}
-	return AcceptanceToken{
+	token := AcceptanceToken{
 		Value:     tokenID.String(),
 		Binding:   binding,
 		Purpose:   purpose,
 		ExpiresAt: expiresAt,
-	}, nil
+	}
+	if hasIdempotency {
+		responseBody, err := httpx.MarshalEnvelope(token, httpx.RequestID(ctx))
+		if err != nil {
+			return AcceptanceToken{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusOK,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return AcceptanceToken{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return AcceptanceToken{}, err
+	}
+	return token, nil
 }
 
 func (s *SQLNativeAcceptanceService) Consume(ctx context.Context, value string, binding nativeattestation.Binding, purpose AcceptancePurpose) error {
