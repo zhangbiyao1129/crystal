@@ -11,6 +11,7 @@ import (
 type fakeRepository struct {
 	ownerID int64
 	design  Design
+	list    []Design
 }
 
 func (f fakeRepository) Create(context.Context, int64, DesignInput) (Design, error) {
@@ -18,6 +19,9 @@ func (f fakeRepository) Create(context.Context, int64, DesignInput) (Design, err
 }
 
 func (f fakeRepository) List(context.Context, int64, *uuid.UUID, int) ([]Design, error) {
+	if f.list != nil {
+		return f.list, nil
+	}
 	return []Design{f.design}, nil
 }
 
@@ -49,8 +53,8 @@ func TestDesignItemLimits(t *testing.T) {
 
 	fourth := base
 	fourth.Items = append(fourth.Items, DesignItem{
-		StoneID: uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abf"),
-		Position: 4,
+		StoneID:   uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abf"),
+		Position:  4,
 		BeadCount: 10,
 	})
 	if _, err := service.Create(context.Background(), 7, fourth); !errors.Is(err, ErrInvalidDesign) {
@@ -82,5 +86,21 @@ func TestDesignOwnershipReadUpdate(t *testing.T) {
 		Items:      []DesignItem{{StoneID: designID, Position: 1, BeadCount: 10}},
 	}); !errors.Is(err, ErrDesignNotFound) {
 		t.Fatalf("cross-user update error = %v, want ErrDesignNotFound", err)
+	}
+}
+
+func TestDesignListNextCursor(t *testing.T) {
+	designs := make([]Design, 50)
+	for index := range designs {
+		designs[index].PublicID = uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abc")
+	}
+
+	cursor := designListNextCursor(designs)
+	if cursor == nil || *cursor != designs[len(designs)-1].PublicID.String() {
+		t.Fatalf("next cursor = %v, want %s", cursor, designs[len(designs)-1].PublicID)
+	}
+
+	if cursor := designListNextCursor(designs[:49]); cursor != nil {
+		t.Fatalf("short page cursor = %q, want nil", *cursor)
 	}
 }
