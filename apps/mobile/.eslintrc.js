@@ -1,7 +1,7 @@
 // https://docs.expo.dev/guides/using-eslint/
 module.exports = {
   extends: 'expo',
-  ignorePatterns: ['/dist/*'],
+  ignorePatterns: ['dist/**', '.expo/**'],
   rules: {
     '@typescript-eslint/no-unused-expressions': 'off',
   },
