@@ -22,6 +22,15 @@ type UploadHandler struct {
 	service UploadOperations
 }
 
+type PushTokenOperations interface {
+	Register(context.Context, DeviceBinding, PushTokenInput) (DeviceToken, error)
+	Verify(context.Context, DeviceBinding) (DeviceToken, error)
+}
+
+type PushTokenHandler struct {
+	service PushTokenOperations
+}
+
 type UploadSlotResponse struct {
 	ID        uuid.UUID `json:"id"`
 	ObjectKey string    `json:"object_key"`
@@ -35,6 +44,17 @@ type UploadFileResponse struct {
 	Status    string    `json:"status"`
 }
 
+type PushTokenResponse struct {
+	ID       uuid.UUID `json:"id"`
+	Platform string    `json:"platform"`
+	Enabled  bool      `json:"enabled"`
+}
+
+type PushTokenVerificationResponse struct {
+	Registered bool `json:"registered"`
+	Enabled    bool `json:"enabled"`
+}
+
 func NewUploadHandler(service UploadOperations) *UploadHandler {
 	return &UploadHandler{service: service}
 }
@@ -44,6 +64,14 @@ func UploadRoutes(service UploadOperations) httpx.RouterOption {
 	return func(router *chi.Mux) {
 		router.Post("/uploads/presign", handler.CreateSlot)
 		router.Post("/uploads/{id}/complete", handler.Complete)
+	}
+}
+
+func PushTokenRoutes(service PushTokenOperations) httpx.RouterOption {
+	handler := &PushTokenHandler{service: service}
+	return func(router *chi.Mux) {
+		router.Post("/devices/push-tokens", handler.Register)
+		router.Get("/devices/push-tokens/verification", handler.Verify)
 	}
 }
 
@@ -108,6 +136,60 @@ func (h *UploadHandler) Complete(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *PushTokenHandler) Register(w http.ResponseWriter, r *http.Request) {
+	user, ok := auth.UserFromContext(r.Context())
+	if !ok || user == nil {
+		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	if _, err := httpx.ReadIdempotencyKey(r); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
+		return
+	}
+	var input PushTokenInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid push token request")
+		return
+	}
+	token, err := h.service.Register(r.Context(), deviceBindingFromHeaders(r, user.ID), input)
+	if err != nil {
+		if httpx.WriteIdempotencyConflict(w, r, err) {
+			return
+		}
+		writePushTokenError(w, r, err)
+		return
+	}
+	httpx.WriteEnvelope(w, r, http.StatusOK, PushTokenResponse{
+		ID: token.ID, Platform: token.Platform, Enabled: token.Enabled,
+	})
+}
+
+func (h *PushTokenHandler) Verify(w http.ResponseWriter, r *http.Request) {
+	user, ok := auth.UserFromContext(r.Context())
+	if !ok || user == nil {
+		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	token, err := h.service.Verify(r.Context(), deviceBindingFromHeaders(r, user.ID))
+	if err != nil {
+		writePushTokenError(w, r, err)
+		return
+	}
+	httpx.WriteEnvelope(w, r, http.StatusOK, PushTokenVerificationResponse{
+		Registered: true, Enabled: token.Enabled,
+	})
+}
+
+func deviceBindingFromHeaders(r *http.Request, userID int64) DeviceBinding {
+	return DeviceBinding{
+		UserID:       userID,
+		BuildID:      r.Header.Get("X-Native-Build-Id"),
+		Platform:     r.Header.Get("X-Native-Platform"),
+		DeviceIDHash: r.Header.Get("X-Native-Device-Id-SHA256"),
+		Physical:     r.Header.Get("X-Native-Is-Physical") == "true",
+	}
+}
+
 func uploadOperator(r *http.Request) (*auth.LocalUser, bool) {
 	user, ok := auth.UserFromContext(r.Context())
 	if !ok || user == nil {
@@ -136,5 +218,18 @@ func writeUploadError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "UPLOAD_MISMATCH", "uploaded object metadata mismatch")
 	default:
 		httpx.WriteErrorCode(w, r, http.StatusInternalServerError, "INTERNAL", "upload service unavailable")
+	}
+}
+
+func writePushTokenError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidPushToken):
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid push token")
+	case errors.Is(err, ErrPushTokenForbidden):
+		httpx.WriteErrorCode(w, r, http.StatusForbidden, "FORBIDDEN", "push token binding rejected")
+	case errors.Is(err, ErrPushTokenNotFound):
+		httpx.WriteErrorCode(w, r, http.StatusNotFound, "NOT_FOUND", "push token registration not found")
+	default:
+		httpx.WriteErrorCode(w, r, http.StatusInternalServerError, "INTERNAL", "push token service unavailable")
 	}
 }
