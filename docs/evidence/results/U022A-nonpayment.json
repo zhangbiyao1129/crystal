@@ -1,0 +1,51 @@
+{
+  "unit_id": "U022A",
+  "phase": "T06",
+  "status": "verified_nonpayment",
+  "tested_commit": "d53a4fb0d419645f0832740684feddf5637c893f",
+  "environment": {
+    "host": "zhang-ThinkPad-T480",
+    "go": "go1.24.1 linux/amd64",
+    "isolated_directory": "/root/aura-m5-upload-sql-51b4909",
+    "cleanup": {
+      "containers": 0,
+      "directory_removed": false,
+      "reason": "retained for U023 verification"
+    }
+  },
+  "commands": [
+    {
+      "name": "m5_sql_integration",
+      "command": "cd backend && go test ./tests/integration -run '^(TestM5SQLTransactionalOutbox|TestM5SQLUploadLifecycle|TestM5SQLUploadIdempotencyReplaysCreateAndComplete|TestM5SQLPushTokenOwnership|TestM5SQLPushTokenIdempotencyReplaysRegistration|TestM5SQLNativeAcceptanceLifecycle|TestM5SQLNativeAcceptanceIdempotencyReplaysIssueAndVerify|TestM5SQLNativeLoginAndFlowReceipts|TestM5SQLNativeReceiptIdempotencyReplaysLoginAndFlow|TestM5SQLPushDeliveryAndDeviceConfirmation)$' -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "go_test_all",
+      "command": "cd backend && go test ./... -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "race",
+      "command": "cd backend && go test -race ./internal/notification ./internal/platform/httpx -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "vet",
+      "command": "cd backend && go vet ./...",
+      "exit_code": 0
+    }
+  ],
+  "red": {
+    "red_commit": "not_separately_committed",
+    "observations": [
+      "duplicate upload idempotency key created a different upload ID",
+      "push token registration saved no idempotency record",
+      "duplicate acceptance challenge key created a different challenge ID",
+      "login probe retry returned native acceptance already consumed",
+      "push delivery confirmation saved no idempotency record"
+    ]
+  },
+  "provider_status": "provider_not_run",
+  "device_status": "device_not_run",
+  "formal_execution_unit_attestation": "pending"
+}
