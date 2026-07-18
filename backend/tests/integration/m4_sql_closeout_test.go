@@ -614,6 +614,7 @@ func TestM4SQLCheckoutIdempotencyAndRepriceBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("issue checkout attestation challenge: %v", err)
 	}
+	attestationNow = attestationNow.Add(time.Second)
 	token, err := attestationService.Verify(context.Background(), challenge.ID, attestationBinding, "m4-checkout-proof")
 	if err != nil {
 		t.Fatalf("verify checkout attestation challenge: %v", err)
