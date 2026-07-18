@@ -3,8 +3,6 @@ package integration
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -24,7 +22,6 @@ func (m5AcceptanceVerifier) Verify(_ context.Context, _ nativeattestation.Challe
 
 func TestM5SQLNativeAcceptanceLifecycle(t *testing.T) {
 	env := newM4TestEnv(t)
-	applyM5NativeAcceptanceMigration(t, env)
 	ctx := context.Background()
 	now := time.Date(2026, 7, 18, 14, 30, 0, 0, time.UTC)
 	service := notification.NewSQLNativeAcceptanceService(env.pool, m5AcceptanceVerifier{}, func() time.Time { return now })
@@ -65,7 +62,6 @@ func TestM5SQLNativeAcceptanceLifecycle(t *testing.T) {
 
 func TestM5SQLNativeAcceptanceIdempotencyReplaysIssueAndVerify(t *testing.T) {
 	env := newM4TestEnv(t)
-	applyM5NativeAcceptanceMigration(t, env)
 	ctx := context.Background()
 	now := time.Date(2026, 7, 18, 14, 45, 0, 0, time.UTC)
 	service := notification.NewSQLNativeAcceptanceService(env.pool, m5AcceptanceVerifier{}, func() time.Time { return now })
@@ -127,7 +123,6 @@ func TestM5SQLNativeAcceptanceIdempotencyReplaysIssueAndVerify(t *testing.T) {
 
 func TestM5SQLNativeLoginAndFlowReceipts(t *testing.T) {
 	env := newM4TestEnv(t)
-	applyM5NativeAcceptanceMigration(t, env)
 	ctx := context.Background()
 	now := time.Date(2026, 7, 18, 15, 0, 0, 0, time.UTC)
 	service := notification.NewSQLNativeAcceptanceService(env.pool, m5AcceptanceVerifier{}, func() time.Time { return now })
@@ -182,7 +177,6 @@ func TestM5SQLNativeLoginAndFlowReceipts(t *testing.T) {
 
 func TestM5SQLNativeReceiptIdempotencyReplaysLoginAndFlow(t *testing.T) {
 	env := newM4TestEnv(t)
-	applyM5NativeAcceptanceMigration(t, env)
 	ctx := context.Background()
 	now := time.Date(2026, 7, 18, 15, 15, 0, 0, time.UTC)
 	service := notification.NewSQLNativeAcceptanceService(env.pool, m5AcceptanceVerifier{}, func() time.Time { return now })
@@ -264,17 +258,5 @@ func TestM5SQLNativeReceiptIdempotencyReplaysLoginAndFlow(t *testing.T) {
 		WHERE user_id = $1 AND route IN ('POST /native/login-probes', 'POST /native/flow-steps')
 	`, fixture.userID); got != 2 {
 		t.Fatalf("native receipt idempotency records = %d, want 2", got)
-	}
-}
-
-func applyM5NativeAcceptanceMigration(t *testing.T, env *m4TestEnv) {
-	t.Helper()
-	migration, err := os.ReadFile(filepath.Join(repoRootFromTest(), "backend", "db", "migrations", "000005_native_acceptance.sql"))
-	if err != nil {
-		t.Fatalf("read M5 native acceptance migration: %v", err)
-	}
-	if output, err := schemaRunInput(migration, "docker", "exec", "-i", env.container,
-		"psql", "-v", "ON_ERROR_STOP=1", "-U", "aura", "-d", "aura"); err != nil {
-		t.Fatalf("apply M5 native acceptance migration: %v: %s", err, output)
 	}
 }

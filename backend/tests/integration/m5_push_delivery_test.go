@@ -13,7 +13,6 @@ import (
 
 func TestM5SQLPushDeliveryAndDeviceConfirmation(t *testing.T) {
 	env := newM4TestEnv(t)
-	applyM5NativeAcceptanceMigration(t, env)
 	ctx := context.Background()
 	now := time.Date(2026, 7, 18, 16, 45, 0, 0, time.UTC)
 	tokenService := notification.NewSQLDeviceTokenService(env.pool, func() time.Time { return now })
