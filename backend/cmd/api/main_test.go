@@ -10,6 +10,7 @@ import (
 	"github.com/zhangxiuzi/crystal/backend/internal/catalog"
 	"github.com/zhangxiuzi/crystal/backend/internal/fulfillment"
 	"github.com/zhangxiuzi/crystal/backend/internal/nativeattestation"
+	"github.com/zhangxiuzi/crystal/backend/internal/notification"
 	"github.com/zhangxiuzi/crystal/backend/internal/order"
 	"github.com/zhangxiuzi/crystal/backend/internal/payment"
 )
@@ -101,6 +102,33 @@ func TestM4OrderAttestationAndAdminRoutesAreMounted(t *testing.T) {
 		{name: "native challenge", method: http.MethodPost, path: "/native/attestations/challenge"},
 		{name: "shipment", method: http.MethodPost, path: "/admin/orders/0198f2a0-3b2c-7d4e-8f90-123456789abc/shipments"},
 		{name: "refund", method: http.MethodPost, path: "/admin/refunds"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(test.method, test.path, nil)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want %d", response.Code, http.StatusUnauthorized)
+			}
+		})
+	}
+}
+
+func TestM5UploadRoutesAreMounted(t *testing.T) {
+	catalogService := catalog.NewService(routeCatalogRepository{})
+	handler := newM4RouterWithServicesAndMiddleware(
+		catalogService, nil, nil, nil, nil, nil, nil,
+		notification.UploadRoutes(nil),
+	)
+
+	tests := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{name: "create upload slot", method: http.MethodPost, path: "/uploads/presign"},
+		{name: "complete upload", method: http.MethodPost, path: "/uploads/0198f2a0-3b2c-7d4e-8f90-123456789abc/complete"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
