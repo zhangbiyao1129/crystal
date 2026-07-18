@@ -113,6 +113,9 @@ func (h *Handler) CreatePaymentIntent(w http.ResponseWriter, r *http.Request) {
 		writeCheckoutError(w, r, err)
 		return
 	}
+	if native != nil {
+		native.UserID = user.ID
+	}
 	response, err := h.checkout.CreatePaymentIntent(r.Context(), PaymentIntentRequest{
 		UserID:         user.ID,
 		CartID:         input.CartID,
@@ -142,6 +145,27 @@ func nativeAssociationFromHeaders(r *http.Request) (*NativeAssociation, error) {
 		return nil, fmt.Errorf("%w: incomplete native association", ErrNativeAssociationForbidden)
 	}
 	return &NativeAssociation{
+		BuildID:          buildID,
+		Platform:         platform,
+		DeviceIDHash:     deviceIDHash,
+		Physical:         true,
+		AttestationToken: attestation,
+	}, nil
+}
+
+func nativeReadAssociationFromHeaders(r *http.Request) (*NativeAssociation, error) {
+	buildID := r.Header.Get("X-Native-Build-Id")
+	platform := r.Header.Get("X-Native-Platform")
+	deviceIDHash := r.Header.Get("X-Native-Device-Id-SHA256")
+	physical := r.Header.Get("X-Native-Is-Physical")
+	present := buildID != "" || platform != "" || deviceIDHash != "" || physical != ""
+	if !present {
+		return nil, nil
+	}
+	if buildID == "" || platform == "" || deviceIDHash == "" || physical != "true" {
+		return nil, fmt.Errorf("%w: incomplete native association", ErrNativeAssociationForbidden)
+	}
+	return &NativeAssociation{
 		BuildID:      buildID,
 		Platform:     platform,
 		DeviceIDHash: deviceIDHash,
@@ -164,7 +188,7 @@ func writeCheckoutError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ErrQuoteExpired):
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "QUOTE_EXPIRED", "checkout quote expired")
 	case errors.Is(err, ErrPaymentProviderUnavailable):
-		httpx.WriteErrorCode(w, r, http.StatusServiceUnavailable, "TAX_UNAVAILABLE", "payment provider unavailable")
+		httpx.WriteErrorCode(w, r, http.StatusServiceUnavailable, "PAYMENT_PROVIDER_UNAVAILABLE", "payment provider unavailable")
 	default:
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid checkout request")
 	}

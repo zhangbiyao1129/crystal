@@ -178,11 +178,6 @@ func RunSQLExpiryOnce(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 		WHERE ir.status = 'active'
 		  AND ir.expires_at <= now()
 		  AND o.status = 'pending_payment'
-		  AND NOT EXISTS (
-			SELECT 1
-			FROM payment_attempts pa
-			WHERE pa.order_id = o.id AND pa.status = 'failed'
-		  )
 		FOR UPDATE OF ir, o SKIP LOCKED
 	`)
 	if err != nil {

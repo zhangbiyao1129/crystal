@@ -14,35 +14,35 @@ func refundFixture(status string, restore bool) *RefundService {
 
 func TestRefundRequiresAdmin(t *testing.T) {
 	service := refundFixture("paid", false)
-	if _, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "operator", OrderID: "order-1", RestoreInventorySet: true}); !errors.Is(err, ErrRefundForbidden) {
+	if _, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "operator", OrderID: "order-1", IdempotencyKey: "refund-key-admin-check", RestoreInventorySet: true}); !errors.Is(err, ErrRefundForbidden) {
 		t.Fatalf("operator refund error = %v, want ErrRefundForbidden", err)
 	}
 }
 
 func TestRefundRequiresInventoryPolicy(t *testing.T) {
 	service := refundFixture("paid", true)
-	if _, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "admin", OrderID: "order-1"}); !errors.Is(err, ErrRefundPolicyRequired) {
+	if _, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "admin", OrderID: "order-1", IdempotencyKey: "refund-key-policy-check"}); !errors.Is(err, ErrRefundPolicyRequired) {
 		t.Fatalf("missing policy error = %v, want ErrRefundPolicyRequired", err)
 	}
 }
 
 func TestOnlyFullRefundAllowed(t *testing.T) {
 	service := refundFixture("paid", false)
-	if _, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "admin", OrderID: "order-1", AmountCents: 1, AmountSet: true, RestoreInventorySet: true}); !errors.Is(err, ErrRefundNotFull) {
+	if _, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "admin", OrderID: "order-1", IdempotencyKey: "refund-key-full-check", AmountCents: 1, AmountSet: true, RestoreInventorySet: true}); !errors.Is(err, ErrRefundNotFull) {
 		t.Fatalf("partial refund error = %v, want ErrRefundNotFull", err)
 	}
 }
 
 func TestRefundRejectsNonRefundableStates(t *testing.T) {
 	service := refundFixture("pending_payment", false)
-	if _, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "admin", OrderID: "order-1", RestoreInventorySet: true}); !errors.Is(err, ErrRefundInvalidState) {
+	if _, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "admin", OrderID: "order-1", IdempotencyKey: "refund-key-state-check", RestoreInventorySet: true}); !errors.Is(err, ErrRefundInvalidState) {
 		t.Fatalf("pending refund error = %v, want ErrRefundInvalidState", err)
 	}
 }
 
 func TestRefundSubmittedReconciliation(t *testing.T) {
 	service := refundFixture("paid", false)
-	refund, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "admin", OrderID: "order-1", RestoreInventorySet: true})
+	refund, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "admin", OrderID: "order-1", IdempotencyKey: "refund-key-reconcile", RestoreInventorySet: true})
 	if err != nil {
 		t.Fatalf("create refund: %v", err)
 	}
@@ -56,12 +56,12 @@ func TestRefundSubmittedReconciliation(t *testing.T) {
 
 func TestRefundProviderRetryIsIdempotent(t *testing.T) {
 	service := refundFixture("paid", false)
-	refund, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "admin", OrderID: "order-1", RestoreInventorySet: true})
+	refund, err := service.CreateRefund(context.Background(), RefundRequest{ActorRole: "admin", OrderID: "order-1", IdempotencyKey: "refund-key-retry", RestoreInventorySet: true})
 	if err != nil {
 		t.Fatalf("create refund: %v", err)
 	}
 	_ = service.MarkProviderFailed(refund.ID)
-	if err := service.Retry(refund.ID, "admin"); err != nil {
+	if _, err := service.Retry(context.Background(), refund.ID, "admin"); err != nil {
 		t.Fatalf("retry refund: %v", err)
 	}
 	key := service.ProviderKeys(refund.ID)

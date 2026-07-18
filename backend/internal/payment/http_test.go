@@ -37,6 +37,25 @@ func TestWebhookHandlerParsesRefundIdentifiers(t *testing.T) {
 	}
 }
 
+func TestWebhookHandlerParsesStandardStripePaymentIntent(t *testing.T) {
+	processor := &captureWebhookProcessor{}
+	handler := NewWebhookHandler(processor, "whsec_test", func() int64 { return 100 })
+	body := []byte(`{"id":"evt_payment_1","type":"payment_intent.succeeded","data":{"object":{"id":"pi_1","metadata":{"order_id":"order-1"}}}}`)
+
+	request := httptest.NewRequest(http.MethodPost, "/webhooks/stripe", bytes.NewReader(body))
+	request.Header.Set("Stripe-Signature", SignBody(body, "whsec_test", 100))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if processor.event.PaymentIntentID != "pi_1" || processor.event.OrderID != "order-1" {
+		t.Fatalf("event = %+v, want standard Stripe payment intent identifiers", processor.event)
+	}
+}
+
 func TestParseRefundRequestRequiresExplicitInventoryPolicy(t *testing.T) {
 	var missing struct {
 		OrderID          string `json:"order_id"`
@@ -46,16 +65,19 @@ func TestParseRefundRequestRequiresExplicitInventoryPolicy(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"order_id":"order-1","reason":"customer request"}`), &missing); err != nil {
 		t.Fatalf("decode missing policy: %v", err)
 	}
-	if _, err := parseRefundRequest("admin", missing.OrderID, missing.RestoreInventory, missing.Reason); err != ErrRefundPolicyRequired {
+	if _, err := parseRefundRequest(7, "admin", missing.OrderID, missing.RestoreInventory, missing.Reason, "refund-key-policy-1"); err != ErrRefundPolicyRequired {
 		t.Fatalf("missing policy error = %v, want ErrRefundPolicyRequired", err)
 	}
 
 	restore := false
-	request, err := parseRefundRequest("admin", missing.OrderID, &restore, missing.Reason)
+	request, err := parseRefundRequest(7, "admin", missing.OrderID, &restore, missing.Reason, "refund-key-policy-2")
 	if err != nil {
 		t.Fatalf("explicit false policy: %v", err)
 	}
 	if request.RestoreInventory || !request.RestoreInventorySet {
 		t.Fatalf("request = %+v, want explicit false policy", request)
+	}
+	if request.IdempotencyKey != "refund-key-policy-2" || request.ActorUserID != 7 {
+		t.Fatalf("request = %+v, want actor and idempotency key", request)
 	}
 }

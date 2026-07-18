@@ -129,6 +129,39 @@ func TestPaymentIntentProviderIdempotencySurvivesDatabaseFailure(t *testing.T) {
 	}
 }
 
+func TestNativeAttestationIsConsumedBeforePaymentIntent(t *testing.T) {
+	service, _, cartID, addressID := checkoutFixture(t)
+	quote, err := service.RepriceCheckout(context.Background(), CheckoutQuoteRequest{
+		UserID: 7, CartID: cartID, AddressID: addressID, IdempotencyKey: "checkout-key-native-consume",
+	})
+	if err != nil {
+		t.Fatalf("quote: %v", err)
+	}
+	var consumedToken string
+	service.SetNativeAttestationConsumer(func(_ context.Context, token string, association NativeAssociation) error {
+		consumedToken = token
+		if association.UserID != 7 {
+			t.Fatalf("association user id = %d, want 7", association.UserID)
+		}
+		return nil
+	})
+
+	if _, err := service.CreatePaymentIntent(context.Background(), PaymentIntentRequest{
+		UserID: 7, CartID: cartID, AddressID: addressID, QuoteID: quote.ID,
+		IdempotencyKey: "payment-key-native-consume",
+		Native: &NativeAssociation{
+			UserID: 7, BuildID: "ios-build-1", Platform: "ios",
+			DeviceIDHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			Physical:     true, AttestationToken: "attestation-token-1",
+		},
+	}); err != nil {
+		t.Fatalf("payment intent: %v", err)
+	}
+	if consumedToken != "attestation-token-1" {
+		t.Fatalf("consumed token = %q, want attestation-token-1", consumedToken)
+	}
+}
+
 func TestConcurrentPaymentIntentIdempotency(t *testing.T) {
 	service, provider, cartID, addressID := checkoutFixture(t)
 	quote, err := service.RepriceCheckout(context.Background(), CheckoutQuoteRequest{
@@ -190,6 +223,36 @@ func TestPaymentIntentRequiresMatchingCheckoutQuote(t *testing.T) {
 	}
 	if _, err := service.CreatePaymentIntent(context.Background(), request); !errors.Is(err, ErrQuoteMismatch) {
 		t.Fatalf("mismatch error = %v, want ErrQuoteMismatch", err)
+	}
+}
+
+func TestPaymentIntentRejectsCartChangedAfterQuote(t *testing.T) {
+	service, provider, cartID, addressID := checkoutFixture(t)
+	quote, err := service.RepriceCheckout(context.Background(), CheckoutQuoteRequest{
+		UserID: 7, CartID: cartID, AddressID: addressID, IdempotencyKey: "checkout-key-cart-changed",
+	})
+	if err != nil {
+		t.Fatalf("quote: %v", err)
+	}
+
+	service.PutCart(CartSnapshot{
+		ID:     cartID,
+		UserID: 7,
+		Items: []CheckoutItem{
+			{StoneID: 101, Quantity: 3, UnitPriceCents: 1000, Mode: InventoryFinite},
+			{StoneID: 202, Quantity: 1, UnitPriceCents: 500, Mode: InventoryUnlimited},
+		},
+	})
+
+	_, err = service.CreatePaymentIntent(context.Background(), PaymentIntentRequest{
+		UserID: 7, CartID: cartID, AddressID: addressID, QuoteID: quote.ID,
+		IdempotencyKey: "payment-key-cart-changed",
+	})
+	if !errors.Is(err, ErrQuoteMismatch) {
+		t.Fatalf("cart mutation error = %v, want ErrQuoteMismatch", err)
+	}
+	if len(provider.calls) != 0 {
+		t.Fatalf("provider calls = %d, want 0 for stale quote", len(provider.calls))
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -39,12 +40,15 @@ const (
 )
 
 type Event struct {
-	ID              string
-	Type            EventType
-	OrderID         string
-	PaymentIntentID string
-	RefundID        string
-	StripeRefundID  string
+	ID                           string
+	Type                         EventType
+	OrderID                      string
+	PaymentIntentID              string
+	RefundID                     string
+	StripeRefundID               string
+	StripeTaxTransactionID       string
+	StripeTaxRefundTransactionID string
+	RawPayload                   []byte
 }
 
 type OrderState struct {
@@ -174,9 +178,13 @@ func NewSQLWebhookService(pool *pgxpool.Pool) *SQLWebhookService {
 }
 
 func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
-	payload, err := json.Marshal(event)
-	if err != nil {
-		return err
+	payload := event.RawPayload
+	if len(payload) == 0 {
+		var err error
+		payload, err = json.Marshal(event)
+		if err != nil {
+			return err
+		}
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -202,14 +210,15 @@ func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
 	}
 
 	var paymentAttemptID, orderID int64
+	var orderPublicID uuid.UUID
 	var paymentStatus, orderStatus string
 	err = tx.QueryRow(ctx, `
-		SELECT pa.id, pa.order_id, pa.status::text, o.status::text
+		SELECT pa.id, pa.order_id, o.public_id, pa.status::text, o.status::text
 		FROM payment_attempts pa
 		JOIN orders o ON o.id = pa.order_id
 		WHERE pa.stripe_payment_intent_id = $1
 		FOR UPDATE OF pa, o
-	`, event.PaymentIntentID).Scan(&paymentAttemptID, &orderID, &paymentStatus, &orderStatus)
+	`, event.PaymentIntentID).Scan(&paymentAttemptID, &orderID, &orderPublicID, &paymentStatus, &orderStatus)
 	if err != nil {
 		return err
 	}
@@ -243,9 +252,14 @@ func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
 			}
 			if _, err := tx.Exec(ctx, `
 				UPDATE orders
-				SET status = 'paid', updated_at = now()
+				SET status = 'paid',
+				    stripe_tax_transaction_id = COALESCE(NULLIF($2, ''), stripe_tax_transaction_id),
+				    updated_at = now()
 				WHERE id = $1 AND status = 'pending_payment'
-			`, orderID); err != nil {
+			`, orderID, event.StripeTaxTransactionID); err != nil {
+				return err
+			}
+			if err := insertPaymentAuditAndOutbox(ctx, tx, "payment.succeeded", "order", orderPublicID, map[string]any{"status": "paid"}); err != nil {
 				return err
 			}
 		}
@@ -256,6 +270,9 @@ func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
 				SET status = 'failed', updated_at = now()
 				WHERE id = $1
 			`, paymentAttemptID); err != nil {
+				return err
+			}
+			if err := insertPaymentAuditAndOutbox(ctx, tx, "payment.failed", "order", orderPublicID, map[string]any{"status": "failed"}); err != nil {
 				return err
 			}
 		}
@@ -276,6 +293,9 @@ func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
 				SET status = 'cancelled', updated_at = now()
 				WHERE id = $1 AND status = 'pending_payment'
 			`, orderID); err != nil {
+				return err
+			}
+			if err := insertPaymentAuditAndOutbox(ctx, tx, "payment.canceled", "order", orderPublicID, map[string]any{"status": "cancelled"}); err != nil {
 				return err
 			}
 		}
@@ -311,12 +331,22 @@ func (s *SQLWebhookService) processSQLRefundEvent(ctx context.Context, tx pgx.Tx
 				return err
 			}
 		}
+		refundPublicID, err := uuid.Parse(event.RefundID)
+		if err != nil {
+			return err
+		}
+		if err := insertPaymentAuditAndOutbox(ctx, tx, "refund.failed", "refund", refundPublicID, map[string]any{"status": "failed"}); err != nil {
+			return err
+		}
 	} else if status != RefundSucceeded {
 		if _, err := tx.Exec(ctx, `
 			UPDATE refunds
-			SET status = 'succeeded', stripe_refund_id = $2, updated_at = now()
+			SET status = 'succeeded',
+			    stripe_refund_id = $2,
+			    stripe_tax_refund_transaction_id = COALESCE(NULLIF($3, ''), stripe_tax_refund_transaction_id),
+			    updated_at = now()
 			WHERE id = $1 AND status <> 'succeeded'
-		`, refundInternalID, event.StripeRefundID); err != nil {
+		`, refundInternalID, event.StripeRefundID, event.StripeTaxRefundTransactionID); err != nil {
 			return err
 		}
 		if restoreInventory {
@@ -364,11 +394,44 @@ func (s *SQLWebhookService) processSQLRefundEvent(ctx context.Context, tx pgx.Tx
 		`, orderID); err != nil {
 			return err
 		}
+		refundPublicID, err := uuid.Parse(event.RefundID)
+		if err != nil {
+			return err
+		}
+		if err := insertPaymentAuditAndOutbox(ctx, tx, "refund.succeeded", "refund", refundPublicID, map[string]any{"status": "succeeded"}); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE webhook_events SET processed_at = now() WHERE id = $1`, eventID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func insertPaymentAuditAndOutbox(ctx context.Context, tx pgx.Tx, action, targetType string, targetID uuid.UUID, after map[string]any) error {
+	afterJSON, err := json.Marshal(after)
+	if err != nil {
+		return err
+	}
+	auditID, err := uuid.NewV7()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_logs (public_id, action, target_type, target_public_id, after)
+		VALUES ($1, $2, $3, $4, $5)
+	`, auditID, action, targetType, targetID, afterJSON); err != nil {
+		return err
+	}
+	outboxPayload, err := json.Marshal(map[string]any{"action": action, "target_id": targetID.String()})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO outbox_jobs (topic, payload)
+		VALUES ($1, $2)
+	`, action, outboxPayload)
+	return err
 }
 
 func consumeSQLReservations(ctx context.Context, tx pgx.Tx, orderID int64) error {

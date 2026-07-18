@@ -52,6 +52,7 @@ type CheckoutQuote struct {
 	UserID           int64
 	CartID           uuid.UUID
 	AddressID        uuid.UUID
+	CartSnapshotHash string
 	SourceQuoteIDs   []uuid.UUID
 	Items            []CheckoutItem
 	Currency         string
@@ -97,10 +98,12 @@ const (
 )
 
 type NativeAssociation struct {
-	BuildID      string
-	Platform     string
-	DeviceIDHash string
-	Physical     bool
+	UserID           int64 `json:"-"`
+	BuildID          string
+	Platform         string
+	DeviceIDHash     string
+	Physical         bool
+	AttestationToken string `json:"-"`
 }
 
 type Order struct {
@@ -131,6 +134,7 @@ type CheckoutService struct {
 	mu                     sync.Mutex
 	taxProvider            tax.Provider
 	paymentProvider        PaymentIntentProvider
+	attestationConsumer    NativeAttestationConsumer
 	now                    func() time.Time
 	shippingCents          int64
 	carts                  map[uuid.UUID]CartSnapshot
@@ -141,6 +145,8 @@ type CheckoutService struct {
 	paymentIdempotency     map[string]idempotencyValue
 	failPaymentPersistence bool
 }
+
+type NativeAttestationConsumer func(context.Context, string, NativeAssociation) error
 
 type idempotencyValue struct {
 	hash  string
@@ -234,6 +240,7 @@ func (s *CheckoutService) RepriceCheckout(ctx context.Context, request CheckoutQ
 		UserID:           request.UserID,
 		CartID:           request.CartID,
 		AddressID:        request.AddressID,
+		CartSnapshotHash: hashCartItems(cart.Items),
 		Items:            append([]CheckoutItem(nil), cart.Items...),
 		Currency:         "USD",
 		SubtotalCents:    subtotal,
@@ -274,8 +281,18 @@ func (s *CheckoutService) CreatePaymentIntent(ctx context.Context, request Payme
 	if !s.now().Before(quote.ExpiresAt) {
 		return PaymentIntentResponse{}, ErrQuoteExpired
 	}
+	cart, ok := s.carts[request.CartID]
+	if !ok || cart.UserID != request.UserID || hashCartItems(cart.Items) != quote.CartSnapshotHash {
+		return PaymentIntentResponse{}, ErrQuoteMismatch
+	}
 	if request.Native != nil {
 		if err := ValidateNativeAssociation(Order{Native: request.Native}, request.Native); err != nil {
+			return PaymentIntentResponse{}, err
+		}
+		if request.Native.AttestationToken == "" || s.attestationConsumer == nil {
+			return PaymentIntentResponse{}, ErrNativeAssociationForbidden
+		}
+		if err := s.attestationConsumer(ctx, request.Native.AttestationToken, *request.Native); err != nil {
 			return PaymentIntentResponse{}, err
 		}
 	}
@@ -320,6 +337,12 @@ func (s *CheckoutService) FailNextPaymentIntentPersistence() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failPaymentPersistence = true
+}
+
+func (s *CheckoutService) SetNativeAttestationConsumer(consumer NativeAttestationConsumer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.attestationConsumer = consumer
 }
 
 func (s *CheckoutService) Order(id uuid.UUID) (Order, bool) {
@@ -399,15 +422,35 @@ func copyNativeAssociation(value *NativeAssociation) *NativeAssociation {
 		return nil
 	}
 	copy := *value
+	copy.UserID = 0
+	copy.AttestationToken = ""
 	return &copy
 }
 
+func hashCartItems(items []CheckoutItem) string {
+	raw, _ := json.Marshal(items)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+type cartQuoteSnapshot struct {
+	QuoteID uuid.UUID       `json:"quote_id"`
+	Items   json.RawMessage `json:"items"`
+}
+
+func hashCartQuoteSnapshots(snapshots []cartQuoteSnapshot) string {
+	raw, _ := json.Marshal(snapshots)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 type SQLCheckoutService struct {
-	pool            *pgxpool.Pool
-	taxProvider     tax.Provider
-	paymentProvider PaymentIntentProvider
-	now             func() time.Time
-	shippingCents   int64
+	pool                *pgxpool.Pool
+	taxProvider         tax.Provider
+	paymentProvider     PaymentIntentProvider
+	attestationConsumer NativeAttestationConsumer
+	now                 func() time.Time
+	shippingCents       int64
 }
 
 func NewSQLCheckoutService(pool *pgxpool.Pool, taxProvider tax.Provider, paymentProvider PaymentIntentProvider, now func() time.Time) *SQLCheckoutService {
@@ -472,6 +515,8 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 	}
 	items := make([]CheckoutItem, 0)
 	sourceQuoteIDs := make([]uuid.UUID, 0)
+	cartSnapshots := make([]cartQuoteSnapshot, 0)
+	itemIndexes := make(map[int64]int)
 	for rows.Next() {
 		var sourceID uuid.UUID
 		var snapshot []byte
@@ -489,6 +534,10 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 			return CheckoutQuote{}, err
 		}
 		sourceQuoteIDs = append(sourceQuoteIDs, sourceID)
+		cartSnapshots = append(cartSnapshots, cartQuoteSnapshot{
+			QuoteID: sourceID,
+			Items:   append(json.RawMessage(nil), snapshot...),
+		})
 		for _, line := range lines {
 			var stoneID int64
 			var mode string
@@ -498,10 +547,19 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 				rows.Close()
 				return CheckoutQuote{}, err
 			}
-			items = append(items, CheckoutItem{
+			item := CheckoutItem{
 				StoneID: stoneID, Quantity: line.BeadCount,
 				UnitPriceCents: line.UnitPriceCents, Mode: InventoryMode(mode),
-			})
+			}
+			if index, ok := itemIndexes[stoneID]; ok {
+				if items[index].UnitPriceCents != item.UnitPriceCents || items[index].Mode != item.Mode {
+					return CheckoutQuote{}, ErrQuoteMismatch
+				}
+				items[index].Quantity += item.Quantity
+				continue
+			}
+			itemIndexes[stoneID] = len(items)
+			items = append(items, item)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -547,7 +605,8 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 	}
 	quote := CheckoutQuote{
 		ID: publicID, UserID: request.UserID, CartID: request.CartID, AddressID: request.AddressID,
-		SourceQuoteIDs: sourceQuoteIDs, Items: items, Currency: "USD", SubtotalCents: subtotal,
+		CartSnapshotHash: hashCartQuoteSnapshots(cartSnapshots),
+		SourceQuoteIDs:   sourceQuoteIDs, Items: items, Currency: "USD", SubtotalCents: subtotal,
 		ShippingCents: s.shippingCents, TaxCents: taxResult.TaxCents,
 		TotalCents:       subtotal + s.shippingCents + taxResult.TaxCents,
 		TaxCalculationID: taxResult.CalculationID, TaxBreakdown: copyTaxBreakdown(taxResult.Breakdown),
@@ -570,7 +629,7 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 		)
 		VALUES ($1, 'checkout', $2, $3, decode($4, 'hex'), $5, $6, $7, $8, $9,
 		        $10, $11, $12, $13, $14)
-	`, quote.ID, quote.CartID, quote.AddressID, requestHash(request), sourceQuoteIDs,
+	`, quote.ID, quote.CartID, quote.AddressID, quote.CartSnapshotHash, sourceQuoteIDs,
 		itemSnapshot, addressSnapshot, taxResult.Breakdown, taxResult.CalculationID,
 		quote.SubtotalCents, quote.ShippingCents, quote.TaxCents, quote.TotalCents, quote.ExpiresAt); err != nil {
 		return CheckoutQuote{}, err
@@ -632,11 +691,11 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 	}
 
 	var quote CheckoutQuote
-	var itemSnapshot, addressSnapshot, taxBreakdown []byte
+	var itemSnapshot, addressSnapshot, taxBreakdown, cartSnapshotHash []byte
 	var quoteKind string
 	err = tx.QueryRow(ctx, `
 		SELECT q.public_id, q.cart_public_id, q.shipping_address_public_id, q.kind::text,
-		       item_snapshot, address_snapshot, tax_breakdown, currency,
+		       q.cart_snapshot_hash, item_snapshot, address_snapshot, tax_breakdown, currency,
 		       subtotal_cents, shipping_cents, tax_cents, total_cents,
 		       stripe_tax_calculation_id, expires_at
 		FROM quotes q
@@ -649,7 +708,7 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 		  AND q.expires_at > now()
 		  FOR UPDATE
 	`, request.QuoteID, request.CartID, request.AddressID, request.UserID).Scan(
-		&quote.ID, &quote.CartID, &quote.AddressID, &quoteKind,
+		&quote.ID, &quote.CartID, &quote.AddressID, &quoteKind, &cartSnapshotHash,
 		&itemSnapshot, &addressSnapshot, &taxBreakdown, &quote.Currency,
 		&quote.SubtotalCents, &quote.ShippingCents, &quote.TaxCents, &quote.TotalCents,
 		&quote.TaxCalculationID, &quote.ExpiresAt,
@@ -666,12 +725,24 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 	if err := json.Unmarshal(itemSnapshot, &quote.Items); err != nil {
 		return PaymentIntentResponse{}, err
 	}
-
-	providerKey := stableProviderKey(request.UserID, "/checkout/payment-intent", request.IdempotencyKey)
-	providerResult, err := s.paymentProvider.Create(ctx, providerKey, quote.TotalCents)
+	quote.CartSnapshotHash = hex.EncodeToString(cartSnapshotHash)
+	currentCartSnapshots, err := loadCartQuoteSnapshots(ctx, tx, request.CartID, request.UserID)
 	if err != nil {
 		return PaymentIntentResponse{}, err
 	}
+	if hashCartQuoteSnapshots(currentCartSnapshots) != quote.CartSnapshotHash {
+		return PaymentIntentResponse{}, ErrQuoteMismatch
+	}
+	if request.Native != nil {
+		if request.Native.AttestationToken == "" || s.attestationConsumer == nil {
+			return PaymentIntentResponse{}, ErrNativeAssociationForbidden
+		}
+		if err := s.attestationConsumer(ctx, request.Native.AttestationToken, *request.Native); err != nil {
+			return PaymentIntentResponse{}, err
+		}
+	}
+
+	providerKey := stableProviderKey(request.UserID, "/checkout/payment-intent", request.IdempotencyKey)
 	orderID, err := uuid.NewV7()
 	if err != nil {
 		return PaymentIntentResponse{}, err
@@ -686,7 +757,7 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 		VALUES ($1, $2, 'pending_payment', $3, $4, $5, $6, $7, $8, $9,
 		        $10, $11, $12, $13, $14, $15)
 	`, orderID, request.UserID, quote.Currency, quote.SubtotalCents, quote.ShippingCents,
-		quote.TaxCents, quote.TotalCents, addressSnapshot, itemSnapshot,
+		quote.TaxCents, quote.TotalCents, addressSnapshot, mustMarshalCheckoutQuoteSnapshot(quote),
 		nativeBuildID(request.Native), nativePlatform(request.Native), nativeDeviceHash(request.Native),
 		nativeIsPhysical(request.Native), quote.TaxCalculationID, taxBreakdown); err != nil {
 		return PaymentIntentResponse{}, err
@@ -732,6 +803,10 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 			return PaymentIntentResponse{}, err
 		}
 	}
+	providerResult, err := s.paymentProvider.Create(ctx, providerKey, quote.TotalCents)
+	if err != nil {
+		return PaymentIntentResponse{}, err
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO payment_attempts (order_id, provider_idempotency_key, stripe_payment_intent_id, status)
 		VALUES ((SELECT id FROM orders WHERE public_id = $1), $2, $3, 'requires_payment')
@@ -755,6 +830,65 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 		return PaymentIntentResponse{}, err
 	}
 	return response, nil
+}
+
+func (s *SQLCheckoutService) SetNativeAttestationConsumer(consumer NativeAttestationConsumer) {
+	s.attestationConsumer = consumer
+}
+
+func loadCartQuoteSnapshots(ctx context.Context, tx pgx.Tx, cartID uuid.UUID, userID int64) ([]cartQuoteSnapshot, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT q.public_id, q.item_snapshot
+		FROM carts c
+		JOIN cart_items ci ON ci.cart_id = c.id
+		JOIN quotes q ON q.id = ci.quote_id
+		WHERE c.public_id = $1
+		  AND c.user_id = $2
+		  AND q.kind = 'design'
+		  AND q.expires_at > now()
+		ORDER BY ci.id
+	`, cartID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	snapshots := make([]cartQuoteSnapshot, 0)
+	for rows.Next() {
+		var snapshot cartQuoteSnapshot
+		if err := rows.Scan(&snapshot.QuoteID, &snapshot.Items); err != nil {
+			return nil, err
+		}
+		snapshots = append(snapshots, snapshot)
+	}
+	return snapshots, rows.Err()
+}
+
+func mustMarshalCheckoutQuoteSnapshot(quote CheckoutQuote) []byte {
+	value := struct {
+		CheckoutQuoteID uuid.UUID      `json:"checkout_quote_id"`
+		CartID          uuid.UUID      `json:"cart_id"`
+		AddressID       uuid.UUID      `json:"shipping_address_id"`
+		SourceQuoteIDs  []uuid.UUID    `json:"source_quote_ids"`
+		Items           []CheckoutItem `json:"items"`
+		Currency        string         `json:"currency"`
+		SubtotalCents   int64          `json:"subtotal_cents"`
+		ShippingCents   int64          `json:"shipping_cents"`
+		TaxCents        int64          `json:"tax_cents"`
+		TotalCents      int64          `json:"total_cents"`
+	}{
+		CheckoutQuoteID: quote.ID,
+		CartID:          quote.CartID,
+		AddressID:       quote.AddressID,
+		SourceQuoteIDs:  quote.SourceQuoteIDs,
+		Items:           quote.Items,
+		Currency:        quote.Currency,
+		SubtotalCents:   quote.SubtotalCents,
+		ShippingCents:   quote.ShippingCents,
+		TaxCents:        quote.TaxCents,
+		TotalCents:      quote.TotalCents,
+	}
+	raw, _ := json.Marshal(value)
+	return raw
 }
 
 func nativeBuildID(value *NativeAssociation) *string {

@@ -2,20 +2,26 @@ package payment
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var (
-	ErrRefundForbidden      = errors.New("refund requires admin")
-	ErrRefundPolicyRequired = errors.New("refund inventory policy required")
-	ErrRefundNotFull        = errors.New("only full refunds are supported")
-	ErrRefundInvalidState   = errors.New("order is not refundable")
-	ErrRefundNotFound       = errors.New("refund not found")
+	ErrRefundForbidden           = errors.New("refund requires admin")
+	ErrRefundPolicyRequired      = errors.New("refund inventory policy required")
+	ErrRefundNotFull             = errors.New("only full refunds are supported")
+	ErrRefundInvalidState        = errors.New("order is not refundable")
+	ErrRefundNotFound            = errors.New("refund not found")
+	ErrRefundIdempotencyRequired = errors.New("refund idempotency key required")
+	ErrRefundIdempotencyConflict = errors.New("refund idempotency conflict")
 )
 
 const (
@@ -51,9 +57,11 @@ type RefundOrder struct {
 }
 
 type RefundRequest struct {
+	ActorUserID         int64
 	ActorRole           string
 	OrderID             string
 	Reason              string
+	IdempotencyKey      string
 	AmountCents         int64
 	AmountSet           bool
 	RestoreInventory    bool
@@ -86,12 +94,18 @@ type RefundService struct {
 	inventoryRestores map[string]int
 	taxTransactions   map[string]int
 	providerKeys      map[string][]string
+	idempotency       map[string]refundIdempotencyValue
 	nextID            int
+}
+
+type refundIdempotencyValue struct {
+	hash   string
+	refund Refund
 }
 
 type RefundOperations interface {
 	CreateRefund(context.Context, RefundRequest) (Refund, error)
-	Retry(context.Context, string, string) error
+	Retry(context.Context, string, string, ...string) (Refund, error)
 }
 
 func NewRefundService() *RefundService {
@@ -103,6 +117,7 @@ func NewRefundService() *RefundService {
 		inventoryRestores: make(map[string]int),
 		taxTransactions:   make(map[string]int),
 		providerKeys:      make(map[string][]string),
+		idempotency:       make(map[string]refundIdempotencyValue),
 	}
 }
 
@@ -120,6 +135,17 @@ func (s *RefundService) CreateRefund(_ context.Context, request RefundRequest) (
 	}
 	if !request.RestoreInventorySet {
 		return Refund{}, ErrRefundPolicyRequired
+	}
+	if request.IdempotencyKey == "" {
+		return Refund{}, ErrRefundIdempotencyRequired
+	}
+	idempotencyKey := fmt.Sprintf("%d:/admin/refunds:%s", request.ActorUserID, request.IdempotencyKey)
+	hash := refundRequestHash(request)
+	if previous, ok := s.idempotency[idempotencyKey]; ok {
+		if previous.hash != hash {
+			return Refund{}, ErrRefundIdempotencyConflict
+		}
+		return previous.refund, nil
 	}
 	order, ok := s.orders[request.OrderID]
 	if !ok {
@@ -148,6 +174,7 @@ func (s *RefundService) CreateRefund(_ context.Context, request RefundRequest) (
 	}
 	s.refunds[refundID] = refund
 	s.providerKeys[refundID] = append(s.providerKeys[refundID], refund.ProviderIdempotencyKey)
+	s.idempotency[idempotencyKey] = refundIdempotencyValue{hash: hash, refund: *refund}
 	return *refund, nil
 }
 
@@ -184,19 +211,33 @@ func (s *RefundService) MarkProviderFailed(refundID string) error {
 	return nil
 }
 
-func (s *RefundService) Retry(refundID, actorRole string) error {
+func (s *RefundService) Retry(_ context.Context, refundID, actorRole string, options ...string) (Refund, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if actorRole != "admin" {
-		return ErrRefundForbidden
+		return Refund{}, ErrRefundForbidden
+	}
+	key, reason, actorUserID := retryOptions(options)
+	idempotencyKey := fmt.Sprintf("%d:/admin/refunds/%s/retry:%s", actorUserID, refundID, key)
+	retryHash := requestHashForRetry(refundID, reason)
+	if key != "" {
+		if previous, ok := s.idempotency[idempotencyKey]; ok {
+			if previous.hash != retryHash {
+				return Refund{}, ErrRefundIdempotencyConflict
+			}
+			return previous.refund, nil
+		}
 	}
 	refund := s.refunds[refundID]
 	if refund == nil || refund.Status != RefundFailed {
-		return ErrRefundInvalidState
+		return Refund{}, ErrRefundInvalidState
 	}
 	refund.Status = RefundSubmitted
 	s.providerKeys[refundID] = append(s.providerKeys[refundID], refund.ProviderIdempotencyKey)
-	return nil
+	if key != "" {
+		s.idempotency[idempotencyKey] = refundIdempotencyValue{hash: retryHash, refund: *refund}
+	}
+	return *refund, nil
 }
 
 func (s *RefundService) HandleRefundEvent(event RefundEvent) error {
@@ -275,6 +316,11 @@ type SQLRefundService struct {
 	pool *pgxpool.Pool
 }
 
+var (
+	_ RefundOperations = (*RefundService)(nil)
+	_ RefundOperations = (*SQLRefundService)(nil)
+)
+
 func NewSQLRefundService(pool *pgxpool.Pool) *SQLRefundService {
 	return &SQLRefundService{pool: pool}
 }
@@ -286,11 +332,38 @@ func (s *SQLRefundService) CreateRefund(ctx context.Context, request RefundReque
 	if !request.RestoreInventorySet || request.Reason == "" {
 		return Refund{}, ErrRefundPolicyRequired
 	}
+	if request.IdempotencyKey == "" {
+		return Refund{}, ErrRefundIdempotencyRequired
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Refund{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockRefundIdempotencyKey(ctx, tx, request.ActorUserID, "/admin/refunds", request.IdempotencyKey); err != nil {
+		return Refund{}, err
+	}
+	requestHashValue := refundRequestHash(request)
+	var replayHash []byte
+	var replayBody []byte
+	err = tx.QueryRow(ctx, `
+		SELECT request_hash, response_body
+		FROM idempotency_records
+		WHERE user_id = $1 AND route = '/admin/refunds' AND idempotency_key = $2
+	`, request.ActorUserID, request.IdempotencyKey).Scan(&replayHash, &replayBody)
+	if err == nil {
+		if hex.EncodeToString(replayHash) != requestHashValue {
+			return Refund{}, ErrRefundIdempotencyConflict
+		}
+		var refund Refund
+		if err := json.Unmarshal(replayBody, &refund); err != nil {
+			return Refund{}, err
+		}
+		return refund, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Refund{}, err
+	}
 
 	var orderID int64
 	var status string
@@ -331,28 +404,140 @@ func (s *SQLRefundService) CreateRefund(ctx context.Context, request RefundReque
 		return Refund{}, err
 	}
 	refund.OrderID = request.OrderID
+	if err := insertPaymentAuditAndOutbox(ctx, tx, "refund.submitted", "refund", refundID, map[string]any{"status": "submitted"}); err != nil {
+		return Refund{}, err
+	}
+	responseBody, err := json.Marshal(refund)
+	if err != nil {
+		return Refund{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO idempotency_records (
+			user_id, route, idempotency_key, request_hash, response_status, response_body
+		)
+		VALUES ($1, '/admin/refunds', $2, decode($3, 'hex'), 201, $4)
+	`, request.ActorUserID, request.IdempotencyKey, requestHashValue, responseBody); err != nil {
+		return Refund{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Refund{}, err
 	}
 	return refund, nil
 }
 
-func (s *SQLRefundService) Retry(ctx context.Context, refundID, actorRole string) error {
+func (s *SQLRefundService) Retry(ctx context.Context, refundID, actorRole string, options ...string) (Refund, error) {
 	if actorRole != "admin" {
-		return ErrRefundForbidden
+		return Refund{}, ErrRefundForbidden
 	}
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE refunds
-		SET status = 'submitted', updated_at = now()
-		WHERE public_id = $1 AND status = 'failed'
-	`, refundID)
+	key, reason, actorUserID := retryOptions(options)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return err
+		return Refund{}, err
 	}
-	if tag.RowsAffected() != 1 {
-		return ErrRefundInvalidState
+	defer tx.Rollback(ctx)
+	retryHash := requestHashForRetry(refundID, reason)
+	if key != "" && actorUserID > 0 {
+		if err := lockRefundIdempotencyKey(ctx, tx, actorUserID, "/admin/refunds/retry", key); err != nil {
+			return Refund{}, err
+		}
+		var replayHash []byte
+		var replayBody []byte
+		err := tx.QueryRow(ctx, `
+			SELECT request_hash, response_body
+			FROM idempotency_records
+			WHERE user_id = $1 AND route = '/admin/refunds/retry' AND idempotency_key = $2
+		`, actorUserID, key).Scan(&replayHash, &replayBody)
+		if err == nil {
+			if hex.EncodeToString(replayHash) != retryHash {
+				return Refund{}, ErrRefundIdempotencyConflict
+			}
+			var refund Refund
+			if err := json.Unmarshal(replayBody, &refund); err != nil {
+				return Refund{}, err
+			}
+			return refund, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Refund{}, err
+		}
 	}
-	return nil
+	var refund Refund
+	var internalOrderID int64
+	var stripeRefundID *string
+	err = tx.QueryRow(ctx, `
+		UPDATE refunds
+		SET status = 'submitted',
+		    reason = CASE WHEN NULLIF($2, '') IS NULL THEN reason ELSE $2 END,
+		    updated_at = now()
+		WHERE public_id = $1 AND status = 'failed'
+		RETURNING public_id, order_id, amount_cents, restore_inventory, status, provider_idempotency_key, stripe_refund_id
+	`, refundID, reason).Scan(
+		&refund.ID, &internalOrderID, &refund.AmountCents, &refund.RestoreInventory,
+		&refund.Status, &refund.ProviderIdempotencyKey, &stripeRefundID,
+	)
+	if err != nil {
+		return Refund{}, ErrRefundInvalidState
+	}
+	if err := tx.QueryRow(ctx, `SELECT public_id FROM orders WHERE id = $1`, internalOrderID).Scan(&refund.OrderID); err != nil {
+		return Refund{}, err
+	}
+	if stripeRefundID != nil {
+		refund.StripeRefundID = *stripeRefundID
+	}
+	if key != "" && actorUserID > 0 {
+		responseBody, err := json.Marshal(refund)
+		if err != nil {
+			return Refund{}, err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO idempotency_records (
+				user_id, route, idempotency_key, request_hash, response_status, response_body
+			)
+			VALUES ($1, '/admin/refunds/retry', $2, decode($3, 'hex'), 200, $4)
+		`, actorUserID, key, retryHash, responseBody); err != nil {
+			return Refund{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Refund{}, err
+	}
+	return refund, nil
+}
+
+func refundRequestHash(request RefundRequest) string {
+	request.IdempotencyKey = ""
+	raw, _ := json.Marshal(request)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func retryOptions(options []string) (key, reason string, actorUserID int64) {
+	if len(options) > 0 {
+		key = options[0]
+	}
+	if len(options) > 1 {
+		reason = options[1]
+	}
+	if len(options) > 2 {
+		_, _ = fmt.Sscan(options[2], &actorUserID)
+	}
+	return key, reason, actorUserID
+}
+
+func requestHashForRetry(refundID, reason string) string {
+	raw, _ := json.Marshal(struct {
+		RefundID string `json:"refund_id"`
+		Reason   string `json:"reason"`
+	}{refundID, reason})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func lockRefundIdempotencyKey(ctx context.Context, tx pgx.Tx, userID int64, route, key string) error {
+	_, err := tx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+	`, fmt.Sprintf("%d:%s:%s", userID, route, key))
+	return err
 }
 
 func RunSQLRefundReconciliationOnce(ctx context.Context, pool *pgxpool.Pool, provider RefundReconciliationProvider) (int, error) {

@@ -8,6 +8,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zhangxiuzi/crystal/backend/internal/catalog"
+	"github.com/zhangxiuzi/crystal/backend/internal/fulfillment"
+	"github.com/zhangxiuzi/crystal/backend/internal/nativeattestation"
+	"github.com/zhangxiuzi/crystal/backend/internal/order"
+	"github.com/zhangxiuzi/crystal/backend/internal/payment"
 )
 
 type routeCatalogRepository struct{}
@@ -64,6 +68,39 @@ func TestM4CheckoutRoutesAreMounted(t *testing.T) {
 		{name: "shipping address", method: http.MethodPut, path: "/checkout/shipping-address"},
 		{name: "checkout quote", method: http.MethodPost, path: "/checkout/quote"},
 		{name: "payment intent", method: http.MethodPost, path: "/checkout/payment-intent"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(test.method, test.path, nil)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want %d", response.Code, http.StatusUnauthorized)
+			}
+		})
+	}
+}
+
+func TestM4OrderAttestationAndAdminRoutesAreMounted(t *testing.T) {
+	catalogService := catalog.NewService(routeCatalogRepository{})
+	handler := newM4RouterWithServicesAndMiddleware(
+		catalogService, nil, nil, nil, nil, nil, nil,
+		order.OrderRoutes(nil),
+		nativeattestation.Routes(nil),
+		fulfillment.Routes(nil),
+		payment.RefundRoutes(nil),
+	)
+
+	tests := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{name: "orders", method: http.MethodGet, path: "/orders"},
+		{name: "order detail", method: http.MethodGet, path: "/orders/0198f2a0-3b2c-7d4e-8f90-123456789abc"},
+		{name: "native challenge", method: http.MethodPost, path: "/native/attestations/challenge"},
+		{name: "shipment", method: http.MethodPost, path: "/admin/orders/0198f2a0-3b2c-7d4e-8f90-123456789abc/shipments"},
+		{name: "refund", method: http.MethodPost, path: "/admin/refunds"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

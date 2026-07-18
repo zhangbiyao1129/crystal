@@ -18,9 +18,11 @@ import (
 	"github.com/zhangxiuzi/crystal/backend/internal/catalog"
 	"github.com/zhangxiuzi/crystal/backend/internal/design"
 	"github.com/zhangxiuzi/crystal/backend/internal/fulfillment"
+	"github.com/zhangxiuzi/crystal/backend/internal/nativeattestation"
 	"github.com/zhangxiuzi/crystal/backend/internal/order"
 	"github.com/zhangxiuzi/crystal/backend/internal/payment"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
+	platformattestation "github.com/zhangxiuzi/crystal/backend/internal/platform/providers/attestation"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/providers/tax"
 	"github.com/zhangxiuzi/crystal/backend/internal/quote"
 )
@@ -84,15 +86,27 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 	cartService := cart.NewService(cart.NewSQLRepository(pool))
 	addressService := order.NewShippingAddressService(order.NewSQLShippingAddressRepository(pool))
 	checkoutService := order.NewSQLCheckoutService(pool, tax.StripeAdapter{}, nil, nil)
+	attestationService := nativeattestation.NewService(platformAttestationVerifier{}, nil)
+	checkoutService.SetNativeAttestationConsumer(func(ctx context.Context, token string, association order.NativeAssociation) error {
+		return attestationService.Consume(ctx, token, nativeattestation.Binding{
+			UserID:       association.UserID,
+			BuildID:      association.BuildID,
+			Platform:     association.Platform,
+			DeviceIDHash: association.DeviceIDHash,
+			Physical:     association.Physical,
+		})
+	})
 
 	var protectedMiddleware func(http.Handler) http.Handler
 	if publicKey != nil {
 		protectedMiddleware = auth.Middleware(auth.NewVerifier(publicKey), pool)
 	}
-	extraRoutes := make([]httpx.RouterOption, 0, 3)
+	extraRoutes := make([]httpx.RouterOption, 0, 6)
 	extraRoutes = append(extraRoutes,
-		fulfillment.Routes(fulfillment.NewSQLService(pool)),
-		payment.RefundRoutes(payment.NewSQLRefundService(pool)),
+		protected(fulfillment.Routes(fulfillment.NewSQLService(pool)), protectedMiddleware),
+		protected(payment.RefundRoutes(payment.NewSQLRefundService(pool)), protectedMiddleware),
+		protected(nativeattestation.Routes(attestationService), protectedMiddleware),
+		protected(order.OrderRoutes(order.NewSQLOrderQueryService(pool)), protectedMiddleware),
 	)
 	if webhookSecret := strings.TrimSpace(os.Getenv("AURA_STRIPE_WEBHOOK_SECRET")); webhookSecret != "" {
 		extraRoutes = append(extraRoutes, httpx.Mount(
@@ -111,6 +125,19 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 		protectedMiddleware,
 		extraRoutes...,
 	)
+}
+
+type platformAttestationVerifier struct{}
+
+func (platformAttestationVerifier) Verify(ctx context.Context, challenge nativeattestation.Challenge, proof string) error {
+	switch challenge.Binding.Platform {
+	case "ios":
+		return platformattestation.AppleVerifier{}.Verify(ctx, challenge, proof)
+	case "android":
+		return platformattestation.GoogleVerifier{}.Verify(ctx, challenge, proof)
+	default:
+		return nativeattestation.ErrForbidden
+	}
 }
 
 func newM3RouterWithServices(
@@ -176,6 +203,10 @@ func newM4RouterWithServicesAndMiddleware(
 
 func protected(option httpx.RouterOption, middleware func(http.Handler) http.Handler) httpx.RouterOption {
 	return func(router *chi.Mux) {
+		if middleware == nil {
+			option(router)
+			return
+		}
 		protectedRouter, ok := router.With(middleware).(*chi.Mux)
 		if !ok {
 			panic("chi router.With returned unexpected router type")
