@@ -164,9 +164,6 @@ func (s *SQLNativeAcceptanceService) Verify(ctx context.Context, challengeID uui
 }
 
 func (s *SQLNativeAcceptanceService) Consume(ctx context.Context, value string, binding nativeattestation.Binding, purpose AcceptancePurpose) error {
-	if !validAcceptanceBinding(binding) || !validAcceptancePurpose(purpose) {
-		return ErrAcceptanceForbidden
-	}
 	if s == nil || s.pool == nil {
 		return ErrAcceptanceForbidden
 	}
@@ -175,45 +172,203 @@ func (s *SQLNativeAcceptanceService) Consume(ctx context.Context, value string, 
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if _, err := s.consumeAcceptanceTx(ctx, tx, value, binding, purpose); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
+func (s *SQLNativeAcceptanceService) RecordLoginProbe(ctx context.Context, token string, binding nativeattestation.Binding, provider LoginProvider) (LoginProbe, error) {
+	if !validAcceptanceBinding(binding) || !validLoginProvider(provider) || s == nil || s.pool == nil {
+		return LoginProbe{}, ErrInvalidLoginProbe
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return LoginProbe{}, err
+	}
+	defer tx.Rollback(ctx)
+	attestationID, err := s.consumeAcceptanceTx(ctx, tx, token, binding, AcceptancePurposeLoginProbe)
+	if err != nil {
+		return LoginProbe{}, err
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return LoginProbe{}, err
+	}
+	verifiedAt := s.now()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO native_login_probes (
+			public_id, user_id, provider, result, native_acceptance_attestation_id,
+			native_build_id, native_platform, native_device_id_sha256, verified_at
+		)
+		VALUES ($1, $2, $3, 'PASS', $4, $5, $6, $7, $8)
+	`, id, binding.UserID, string(provider), attestationID, binding.BuildID, binding.Platform, binding.DeviceIDHash, verifiedAt); err != nil {
+		return LoginProbe{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return LoginProbe{}, err
+	}
+	return LoginProbe{ID: id, Binding: binding, Provider: provider, Result: LoginProbePass, VerifiedAt: verifiedAt}, nil
+}
+
+func (s *SQLNativeAcceptanceService) VerifyLoginProbe(ctx context.Context, id uuid.UUID, binding nativeattestation.Binding) (LoginProbe, error) {
+	if !validAcceptanceBinding(binding) {
+		return LoginProbe{}, ErrAcceptanceForbidden
+	}
 	var (
+		provider   string
+		result     string
+		buildID    string
+		platform   string
+		deviceHash string
+		verifiedAt time.Time
+	)
+	err := s.pool.QueryRow(ctx, `
+		SELECT provider, result, native_build_id, native_platform,
+		       rtrim(native_device_id_sha256), verified_at
+		FROM native_login_probes
+		WHERE public_id = $1 AND user_id = $2
+	`, id, binding.UserID).Scan(&provider, &result, &buildID, &platform, &deviceHash, &verifiedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LoginProbe{}, ErrAcceptanceForbidden
+	}
+	if err != nil {
+		return LoginProbe{}, err
+	}
+	stored := nativeattestation.Binding{
+		UserID: binding.UserID, BuildID: buildID, Platform: platform,
+		DeviceIDHash: deviceHash, Physical: true,
+	}
+	if !sameAcceptanceBinding(stored, binding) {
+		return LoginProbe{}, ErrAcceptanceForbidden
+	}
+	return LoginProbe{ID: id, Binding: binding, Provider: LoginProvider(provider), Result: result, VerifiedAt: verifiedAt}, nil
+}
+
+func (s *SQLNativeAcceptanceService) RecordFlowStep(ctx context.Context, token string, binding nativeattestation.Binding, orderID uuid.UUID, step FlowStep) (FlowStepReceipt, error) {
+	purpose, ok := purposeForFlowStep(step)
+	if !validAcceptanceBinding(binding) || !ok || orderID == uuid.Nil || orderID.Version() != 7 || s == nil || s.pool == nil {
+		return FlowStepReceipt{}, ErrInvalidFlowStep
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return FlowStepReceipt{}, err
+	}
+	defer tx.Rollback(ctx)
+	attestationID, err := s.consumeAcceptanceTx(ctx, tx, token, binding, purpose)
+	if err != nil {
+		return FlowStepReceipt{}, err
+	}
+	var internalOrderID int64
+	if err := tx.QueryRow(ctx, `
+		SELECT id
+		FROM orders
+		WHERE public_id = $1 AND user_id = $2
+	`, orderID, binding.UserID).Scan(&internalOrderID); errors.Is(err, pgx.ErrNoRows) {
+		return FlowStepReceipt{}, ErrInvalidFlowStep
+	} else if err != nil {
+		return FlowStepReceipt{}, err
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return FlowStepReceipt{}, err
+	}
+	verifiedAt := s.now()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO native_flow_step_receipts (
+			public_id, user_id, order_id, native_acceptance_attestation_id, step,
+			native_build_id, native_platform, native_device_id_sha256,
+			native_is_physical, verified_at
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, $9)
+	`, id, binding.UserID, internalOrderID, attestationID, string(step),
+		binding.BuildID, binding.Platform, binding.DeviceIDHash, verifiedAt); err != nil {
+		return FlowStepReceipt{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return FlowStepReceipt{}, err
+	}
+	return FlowStepReceipt{ID: id, Binding: binding, OrderID: orderID, Step: step, VerifiedAt: verifiedAt}, nil
+}
+
+func (s *SQLNativeAcceptanceService) VerifyFlowStep(ctx context.Context, id uuid.UUID, binding nativeattestation.Binding) (FlowStepReceipt, error) {
+	if !validAcceptanceBinding(binding) {
+		return FlowStepReceipt{}, ErrAcceptanceForbidden
+	}
+	var (
+		orderID    uuid.UUID
+		step       string
+		buildID    string
+		platform   string
+		deviceHash string
+		verifiedAt time.Time
+	)
+	err := s.pool.QueryRow(ctx, `
+		SELECT o.public_id, r.step, r.native_build_id, r.native_platform,
+		       rtrim(r.native_device_id_sha256), r.verified_at
+		FROM native_flow_step_receipts r
+		JOIN orders o ON o.id = r.order_id
+		WHERE r.public_id = $1 AND r.user_id = $2
+	`, id, binding.UserID).Scan(&orderID, &step, &buildID, &platform, &deviceHash, &verifiedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FlowStepReceipt{}, ErrAcceptanceForbidden
+	}
+	if err != nil {
+		return FlowStepReceipt{}, err
+	}
+	stored := nativeattestation.Binding{
+		UserID: binding.UserID, BuildID: buildID, Platform: platform,
+		DeviceIDHash: deviceHash, Physical: true,
+	}
+	if !sameAcceptanceBinding(stored, binding) {
+		return FlowStepReceipt{}, ErrAcceptanceForbidden
+	}
+	return FlowStepReceipt{ID: id, Binding: binding, OrderID: orderID, Step: FlowStep(step), VerifiedAt: verifiedAt}, nil
+}
+
+func (s *SQLNativeAcceptanceService) consumeAcceptanceTx(ctx context.Context, tx pgx.Tx, value string, binding nativeattestation.Binding, purpose AcceptancePurpose) (int64, error) {
+	if !validAcceptanceBinding(binding) || !validAcceptancePurpose(purpose) {
+		return 0, ErrAcceptanceForbidden
+	}
+	var (
+		id            int64
 		storedBinding nativeattestation.Binding
 		storedPurpose string
 		expiresAt     time.Time
 		consumedAt    *time.Time
 	)
-	err = tx.QueryRow(ctx, `
-		SELECT user_id, native_build_id, native_platform, rtrim(native_device_id_sha256),
+	err := tx.QueryRow(ctx, `
+		SELECT id, user_id, native_build_id, native_platform, rtrim(native_device_id_sha256),
 		       purpose, expires_at, consumed_at
 		FROM native_acceptance_attestations
 		WHERE token_hash = $1
 		FOR UPDATE
 	`, nativeattestation.HashToken(value)).Scan(
-		&storedBinding.UserID, &storedBinding.BuildID, &storedBinding.Platform,
+		&id, &storedBinding.UserID, &storedBinding.BuildID, &storedBinding.Platform,
 		&storedBinding.DeviceIDHash, &storedPurpose, &expiresAt, &consumedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrAcceptanceForbidden
+		return 0, ErrAcceptanceForbidden
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	storedBinding.Physical = true
 	if !sameAcceptanceBinding(storedBinding, binding) || storedPurpose != string(purpose) {
-		return ErrAcceptanceForbidden
+		return 0, ErrAcceptanceForbidden
 	}
 	if !s.now().Before(expiresAt) {
-		return ErrAcceptanceExpired
+		return 0, ErrAcceptanceExpired
 	}
 	if consumedAt != nil {
-		return ErrAcceptanceConsumed
+		return 0, ErrAcceptanceConsumed
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE native_acceptance_attestations
 		SET consumed_at = $2
-		WHERE token_hash = $1 AND consumed_at IS NULL
-	`, nativeattestation.HashToken(value), s.now()); err != nil {
-		return err
+		WHERE id = $1 AND consumed_at IS NULL
+	`, id, s.now()); err != nil {
+		return 0, err
 	}
-	return tx.Commit(ctx)
+	return id, nil
 }
