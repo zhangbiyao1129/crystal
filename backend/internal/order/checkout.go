@@ -636,13 +636,13 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 		INSERT INTO quotes (
 			public_id, kind, cart_public_id, shipping_address_public_id,
 			cart_snapshot_hash, source_quote_public_ids, item_snapshot, address_snapshot,
-			tax_breakdown, stripe_tax_calculation_id, subtotal_cents, shipping_cents,
-			tax_cents, total_cents, expires_at
+			currency, tax_breakdown, stripe_tax_calculation_id, subtotal_cents,
+			shipping_cents, tax_cents, total_cents, expires_at
 		)
 		VALUES ($1, 'checkout', $2, $3, decode($4, 'hex'), $5, $6, $7, $8, $9,
-		        $10, $11, $12, $13, $14)
+		        $10, $11, $12, $13, $14, $15)
 	`, quote.ID, quote.CartID, quote.AddressID, quote.CartSnapshotHash, sourceQuoteIDs,
-		itemSnapshot, addressSnapshot, taxResult.Breakdown, taxResult.CalculationID,
+		itemSnapshot, addressSnapshot, quote.Currency, taxResult.Breakdown, taxResult.CalculationID,
 		quote.SubtotalCents, quote.ShippingCents, quote.TaxCents, quote.TotalCents, quote.ExpiresAt); err != nil {
 		return CheckoutQuote{}, err
 	}

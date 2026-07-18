@@ -694,7 +694,7 @@ func applySQLRefundProviderResult(ctx context.Context, pool *pgxpool.Pool, refun
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO outbox_jobs (topic, payload)
-		VALUES ('refund.succeeded', jsonb_build_object('refund_id', $1))
+		VALUES ('refund.succeeded', jsonb_build_object('refund_id', $1::bigint))
 	`, refundID); err != nil {
 		return err
 	}

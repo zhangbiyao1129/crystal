@@ -178,6 +178,7 @@ func (s *SQLService) Verify(ctx context.Context, challengeID uuid.UUID, binding 
 	if err != nil {
 		return Token{}, err
 	}
+	storedBinding.Physical = true
 	if !sameBinding(storedBinding, binding) {
 		return Token{}, ErrForbidden
 	}
@@ -272,6 +273,7 @@ func (s *SQLService) ConsumeTx(ctx context.Context, tx pgx.Tx, value string, bin
 	if err != nil {
 		return err
 	}
+	storedBinding.Physical = true
 	if !sameBinding(storedBinding, binding) {
 		return ErrForbidden
 	}
