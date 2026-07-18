@@ -782,11 +782,11 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 	for _, item := range quote.Items {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO order_items (order_id, stone_id, inventory_mode, stone_snapshot, quantity, unit_price_cents)
-			VALUES (
-				(SELECT id FROM orders WHERE public_id = $1),
-				$2, $3, jsonb_build_object('stone_id', $2, 'inventory_mode', $3),
-				$4, $5
-			)
+				VALUES (
+					(SELECT id FROM orders WHERE public_id = $1),
+					$2, $3, jsonb_build_object('stone_id', $2::bigint, 'inventory_mode', $3::text),
+					$4, $5
+				)
 		`, orderID, item.StoneID, item.Mode, item.Quantity, item.UnitPriceCents); err != nil {
 			return PaymentIntentResponse{}, err
 		}

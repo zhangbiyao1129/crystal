@@ -241,7 +241,7 @@ func (m4AttestationVerifier) Verify(context.Context, nativeattestation.Challenge
 	return nil
 }
 
-func insertM4CheckoutQuote(t *testing.T, pool *pgxpool.Pool, fixture m4Fixture) (uuid.UUID, uuid.UUID, uuid.UUID) {
+func insertM4CheckoutQuote(t *testing.T, pool *pgxpool.Pool, fixture m4Fixture) (uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
 	cartID, err := uuid.NewV7()
@@ -255,6 +255,10 @@ func insertM4CheckoutQuote(t *testing.T, pool *pgxpool.Pool, fixture m4Fixture) 
 	quoteID, err := uuid.NewV7()
 	if err != nil {
 		t.Fatalf("generate quote ID: %v", err)
+	}
+	checkoutQuoteID, err := uuid.NewV7()
+	if err != nil {
+		t.Fatalf("generate checkout quote ID: %v", err)
 	}
 	designID, err := uuid.NewV7()
 	if err != nil {
@@ -305,7 +309,20 @@ func insertM4CheckoutQuote(t *testing.T, pool *pgxpool.Pool, fixture m4Fixture) 
 	`, cartItemID, cartID, quoteID); err != nil {
 		t.Fatalf("seed cart item: %v", err)
 	}
-	return cartID, addressID, quoteID
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO quotes (
+			public_id, kind, cart_public_id, shipping_address_public_id,
+			cart_snapshot_hash, source_quote_public_ids, item_snapshot, address_snapshot,
+			currency, tax_breakdown, stripe_tax_calculation_id,
+			subtotal_cents, shipping_cents, tax_cents, total_cents, expires_at
+		)
+		VALUES ($1, 'checkout', $2, $3, decode(repeat('b', 64), 'hex'), ARRAY[$4]::uuid[],
+		        $5, '{}'::jsonb, 'USD', '{}'::jsonb, 'm4-seeded-checkout-tax',
+		        100, 500, 25, 625, now() + interval '30 minutes')
+	`, checkoutQuoteID, cartID, addressID, quoteID, itemSnapshot); err != nil {
+		t.Fatalf("seed checkout quote: %v", err)
+	}
+	return cartID, addressID, quoteID, checkoutQuoteID
 }
 
 func TestM4SQLNativeAttestationLifecycle(t *testing.T) {
@@ -339,7 +356,7 @@ func TestM4SQLNativeAttestationLifecycle(t *testing.T) {
 	if _, err := service.Verify(context.Background(), second.ID, binding, "m4-proof"); !errors.Is(err, nativeattestation.ErrInvalidState) {
 		t.Fatalf("replayed verify error = %v, want ErrInvalidState", err)
 	}
-	quoteID, _, _ := insertM4CheckoutQuote(t, env.pool, fixture)
+	_, _, _, quoteID := insertM4CheckoutQuote(t, env.pool, fixture)
 	tx, err := env.pool.Begin(context.Background())
 	if err != nil {
 		t.Fatalf("begin attestation consume transaction: %v", err)
@@ -401,7 +418,7 @@ func (p *m4PaymentProvider) Create(context.Context, string, int64) (order.Paymen
 func TestM4SQLCheckoutIdempotencyAndRepriceBoundary(t *testing.T) {
 	env := newM4TestEnv(t)
 	fixture := seedM4Fixture(t, env.pool, 10)
-	cartID, addressID, _ := insertM4CheckoutQuote(t, env.pool, fixture)
+	cartID, addressID, _, _ := insertM4CheckoutQuote(t, env.pool, fixture)
 	paymentProvider := &m4PaymentProvider{}
 	service := order.NewSQLCheckoutService(env.pool, tax.NewFakeProvider(25, "m4-tax"), paymentProvider, time.Now)
 	quoteRequest := order.CheckoutQuoteRequest{
