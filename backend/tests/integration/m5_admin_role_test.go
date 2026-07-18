@@ -1,0 +1,97 @@
+package integration
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/zhangxiuzi/crystal/backend/internal/admin"
+)
+
+func TestM5SQLAdminRoleChangeWritesAuditAndOutbox(t *testing.T) {
+	env := newM4TestEnv(t)
+	fixture := seedM4Fixture(t, env.pool, 10)
+	targetPublicID := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abf")
+	if _, err := env.pool.Exec(context.Background(), `
+		INSERT INTO users (public_id, clerk_user_id, email)
+		VALUES ($1, 'm5-role-target', 'target@example.com')
+	`, targetPublicID); err != nil {
+		t.Fatalf("seed target user: %v", err)
+	}
+
+	result, err := admin.NewSQLService(env.pool).ChangeRole(
+		context.Background(),
+		admin.Actor{UserID: fixture.userID, Role: "admin"},
+		targetPublicID,
+		"operator",
+		"fulfillment access",
+	)
+	if err != nil {
+		t.Fatalf("change target role: %v", err)
+	}
+	if result.ID != targetPublicID || result.Role != "operator" || result.Email == nil || *result.Email != "target@example.com" {
+		t.Fatalf("role result = %+v, want target operator", result)
+	}
+	if got := queryM4String(t, env.pool, "SELECT role::text FROM users WHERE public_id = $1", targetPublicID); got != "operator" {
+		t.Fatalf("target role = %q, want operator", got)
+	}
+	if got := queryM4Int(t, env.pool, `
+		SELECT count(*)
+		FROM audit_logs
+		WHERE action = 'user.role_changed'
+		  AND target_public_id = $1
+		  AND actor_user_id = $2
+		  AND before = '{"role":"customer"}'::jsonb
+		  AND after = '{"reason":"fulfillment access","role":"operator"}'::jsonb
+	`, targetPublicID, fixture.userID); got != 1 {
+		t.Fatalf("matching role audit logs = %d, want 1", got)
+	}
+	if got := queryM4Int(t, env.pool, `
+		SELECT count(*)
+		FROM outbox_jobs
+		WHERE topic = 'user.role_changed'
+		  AND payload->>'user_id' = $1
+		  AND payload->>'role' = 'operator'
+	`, targetPublicID.String()); got != 1 {
+		t.Fatalf("matching role outbox jobs = %d, want 1", got)
+	}
+}
+
+func TestM5SQLAdminRoleChangeRejectsNonAdminAndInvalidRole(t *testing.T) {
+	env := newM4TestEnv(t)
+	fixture := seedM4Fixture(t, env.pool, 10)
+	targetPublicID := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abf")
+	if _, err := env.pool.Exec(context.Background(), `
+		INSERT INTO users (public_id, clerk_user_id)
+		VALUES ($1, 'm5-role-target')
+	`, targetPublicID); err != nil {
+		t.Fatalf("seed target user: %v", err)
+	}
+	service := admin.NewSQLService(env.pool)
+
+	if _, err := service.ChangeRole(
+		context.Background(),
+		admin.Actor{UserID: fixture.userID, Role: "operator"},
+		targetPublicID,
+		"admin",
+		"elevate",
+	); !errors.Is(err, admin.ErrAdminRoleRequired) {
+		t.Fatalf("non-admin error = %v, want ErrAdminRoleRequired", err)
+	}
+	if _, err := service.ChangeRole(
+		context.Background(),
+		admin.Actor{UserID: fixture.userID, Role: "admin"},
+		targetPublicID,
+		"root",
+		"invalid role",
+	); !errors.Is(err, admin.ErrInvalidRole) {
+		t.Fatalf("invalid role error = %v, want ErrInvalidRole", err)
+	}
+	if got := queryM4String(t, env.pool, "SELECT role::text FROM users WHERE public_id = $1", targetPublicID); got != "customer" {
+		t.Fatalf("target role = %q, want customer", got)
+	}
+	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM audit_logs WHERE target_public_id = $1", targetPublicID); got != 0 {
+		t.Fatalf("audit rows = %d, want 0", got)
+	}
+}
