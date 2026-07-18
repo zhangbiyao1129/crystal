@@ -11,10 +11,21 @@ import (
 	"github.com/google/uuid"
 )
 
-func NewRouter() http.Handler {
+type RouterOption func(*chi.Mux)
+
+func Mount(method string, path string, handler http.Handler) RouterOption {
+	return func(router *chi.Mux) {
+		router.Method(method, path, handler)
+	}
+}
+
+func NewRouter(options ...RouterOption) http.Handler {
 	router := chi.NewRouter()
 	router.Use(requestID)
 	router.Get("/healthz", healthz)
+	for _, option := range options {
+		option(router)
+	}
 	router.NotFound(notFound)
 	router.MethodNotAllowed(func(response http.ResponseWriter, request *http.Request) {
 		methodNotAllowed(response, request, router)
@@ -66,6 +77,10 @@ func allowedMethods(routes chi.Routes, path string) []string {
 }
 
 func writeError(response http.ResponseWriter, request *http.Request, status int, message string) {
+	WriteErrorCode(response, request, status, "NOT_FOUND", message)
+}
+
+func WriteErrorCode(response http.ResponseWriter, request *http.Request, status int, code string, message string) {
 	response.Header().Set("Content-Type", "application/json")
 	response.WriteHeader(status)
 	_ = json.NewEncoder(response).Encode(struct {
@@ -79,9 +94,21 @@ func writeError(response http.ResponseWriter, request *http.Request, status int,
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		}{
-			Code:    "NOT_FOUND",
+			Code:    code,
 			Message: message,
 		},
+		RequestID: middleware.GetReqID(request.Context()),
+	})
+}
+
+func WriteEnvelope(response http.ResponseWriter, request *http.Request, status int, data any) {
+	response.Header().Set("Content-Type", "application/json")
+	response.WriteHeader(status)
+	_ = json.NewEncoder(response).Encode(struct {
+		Data      any    `json:"data"`
+		RequestID string `json:"request_id"`
+	}{
+		Data:      data,
 		RequestID: middleware.GetReqID(request.Context()),
 	})
 }
