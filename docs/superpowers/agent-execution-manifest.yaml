@@ -52,7 +52,7 @@ tasks:
   - id: T03
     title: Authentication and API contract
     depends_on: [T02]
-    status: active
+    status: complete
     plan_section: "阶段 T03：认证、权限与 OpenAPI 契约"
     required_evidence: [contract_generation, contract_reproducibility, mock_replay, jwt_red, jwt_green, local_user_upsert, role_enforcement]
     evidence_from_units: {contract_generation: U010, contract_reproducibility: U010, mock_replay: U010, jwt_red: U011, jwt_green: U011, local_user_upsert: U011, role_enforcement: U012}
