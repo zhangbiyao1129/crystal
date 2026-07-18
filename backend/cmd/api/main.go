@@ -70,12 +70,17 @@ func newM3RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 	if publicKey != nil {
 		protectedMiddleware = auth.Middleware(auth.NewVerifier(publicKey), pool)
 	}
-	return newM3RouterWithServicesAndMiddleware(
+	idempotencyMiddleware := httpx.IdempotencyMiddleware(
+		httpx.NewSQLIdempotencyStore(pool),
+		authenticatedUserID,
+	)
+	return newM3RouterWithServicesAndMiddlewareAndIdempotency(
 		catalogService,
 		designService,
 		quoteService,
 		cartService,
 		protectedMiddleware,
+		idempotencyMiddleware,
 	)
 }
 
@@ -101,11 +106,15 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 	if publicKey != nil {
 		protectedMiddleware = auth.Middleware(auth.NewVerifier(publicKey), pool)
 	}
+	idempotencyMiddleware := httpx.IdempotencyMiddleware(
+		httpx.NewSQLIdempotencyStore(pool),
+		authenticatedUserID,
+	)
 	extraRoutes := make([]httpx.RouterOption, 0, 6)
 	extraRoutes = append(extraRoutes,
-		protected(fulfillment.Routes(fulfillment.NewSQLService(pool)), protectedMiddleware),
+		protected(withMiddleware(fulfillment.Routes(fulfillment.NewSQLService(pool)), idempotencyMiddleware), protectedMiddleware),
 		protected(payment.RefundRoutes(payment.NewSQLRefundService(pool)), protectedMiddleware),
-		protected(nativeattestation.Routes(attestationService), protectedMiddleware),
+		protected(withMiddleware(nativeattestation.Routes(attestationService), idempotencyMiddleware), protectedMiddleware),
 		protected(order.OrderRoutes(order.NewSQLOrderQueryService(pool)), protectedMiddleware),
 	)
 	if webhookSecret := strings.TrimSpace(os.Getenv("AURA_STRIPE_WEBHOOK_SECRET")); webhookSecret != "" {
@@ -115,7 +124,7 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 			payment.NewWebhookHandler(payment.NewSQLWebhookService(pool), webhookSecret, nil),
 		))
 	}
-	return newM4RouterWithServicesAndMiddleware(
+	return newM4RouterWithServicesAndMiddlewareAndIdempotency(
 		catalogService,
 		designService,
 		quoteService,
@@ -123,6 +132,7 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 		addressService,
 		checkoutService,
 		protectedMiddleware,
+		idempotencyMiddleware,
 		extraRoutes...,
 	)
 }
@@ -162,11 +172,32 @@ func newM3RouterWithServicesAndMiddleware(
 	cartService *cart.Service,
 	protectedMiddleware func(http.Handler) http.Handler,
 ) http.Handler {
+	return newM3RouterWithServicesAndMiddlewareAndIdempotency(
+		catalogService,
+		designService,
+		quoteService,
+		cartService,
+		protectedMiddleware,
+		nil,
+	)
+}
+
+func newM3RouterWithServicesAndMiddlewareAndIdempotency(
+	catalogService *catalog.Service,
+	designService *design.Service,
+	quoteService *quote.Service,
+	cartService *cart.Service,
+	protectedMiddleware func(http.Handler) http.Handler,
+	idempotencyMiddleware func(http.Handler) http.Handler,
+) http.Handler {
 	options := []httpx.RouterOption{catalog.Routes(catalogService)}
 	designRoutes := design.Routes(designService)
 	quoteRoutes := quote.Routes(quoteService)
 	cartRoutes := cart.Routes(cartService)
 	if protectedMiddleware != nil {
+		designRoutes = withMiddleware(designRoutes, idempotencyMiddleware)
+		quoteRoutes = withMiddleware(quoteRoutes, idempotencyMiddleware)
+		cartRoutes = withMiddleware(cartRoutes, idempotencyMiddleware)
 		designRoutes = protected(designRoutes, protectedMiddleware)
 		quoteRoutes = protected(quoteRoutes, protectedMiddleware)
 		cartRoutes = protected(cartRoutes, protectedMiddleware)
@@ -185,20 +216,71 @@ func newM4RouterWithServicesAndMiddleware(
 	protectedMiddleware func(http.Handler) http.Handler,
 	extraRoutes ...httpx.RouterOption,
 ) http.Handler {
+	return newM4RouterWithServicesAndMiddlewareAndIdempotency(
+		catalogService,
+		designService,
+		quoteService,
+		cartService,
+		addressService,
+		checkoutService,
+		protectedMiddleware,
+		nil,
+		extraRoutes...,
+	)
+}
+
+func newM4RouterWithServicesAndMiddlewareAndIdempotency(
+	catalogService *catalog.Service,
+	designService *design.Service,
+	quoteService *quote.Service,
+	cartService *cart.Service,
+	addressService *order.ShippingAddressService,
+	checkoutService order.CheckoutOperations,
+	protectedMiddleware func(http.Handler) http.Handler,
+	idempotencyMiddleware func(http.Handler) http.Handler,
+	extraRoutes ...httpx.RouterOption,
+) http.Handler {
 	options := []httpx.RouterOption{catalog.Routes(catalogService)}
 	designRoutes := design.Routes(designService)
 	quoteRoutes := quote.Routes(quoteService)
 	cartRoutes := cart.Routes(cartService)
-	addressRoutes := order.CheckoutRoutes(addressService, checkoutService)
+	addressRoutes := order.ShippingAddressRoutes(addressService)
+	checkoutRoutes := order.CheckoutActionRoutes(checkoutService)
 	if protectedMiddleware != nil {
+		designRoutes = withMiddleware(designRoutes, idempotencyMiddleware)
+		quoteRoutes = withMiddleware(quoteRoutes, idempotencyMiddleware)
+		cartRoutes = withMiddleware(cartRoutes, idempotencyMiddleware)
+		addressRoutes = withMiddleware(addressRoutes, idempotencyMiddleware)
 		designRoutes = protected(designRoutes, protectedMiddleware)
 		quoteRoutes = protected(quoteRoutes, protectedMiddleware)
 		cartRoutes = protected(cartRoutes, protectedMiddleware)
 		addressRoutes = protected(addressRoutes, protectedMiddleware)
+		checkoutRoutes = protected(checkoutRoutes, protectedMiddleware)
 	}
-	options = append(options, designRoutes, quoteRoutes, cartRoutes, addressRoutes)
+	options = append(options, designRoutes, quoteRoutes, cartRoutes, addressRoutes, checkoutRoutes)
 	options = append(options, extraRoutes...)
 	return httpx.NewRouter(options...)
+}
+
+func authenticatedUserID(ctx context.Context) (int64, bool) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok || user == nil {
+		return 0, false
+	}
+	return user.ID, true
+}
+
+func withMiddleware(option httpx.RouterOption, middleware func(http.Handler) http.Handler) httpx.RouterOption {
+	if middleware == nil {
+		return option
+	}
+	return func(router *chi.Mux) {
+		wrapped, ok := router.With(middleware).(*chi.Mux)
+		if !ok {
+			panic("chi router.With returned unexpected router type")
+		}
+		option(wrapped)
+	}
 }
 
 func protected(option httpx.RouterOption, middleware func(http.Handler) http.Handler) httpx.RouterOption {

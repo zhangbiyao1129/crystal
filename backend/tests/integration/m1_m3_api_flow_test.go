@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -161,6 +162,29 @@ func TestM1M3AuthenticatedAPIFlow(t *testing.T) {
 	decodeAPIData(t, body, &savedDesign)
 	if savedDesign.ID.Version() != 7 {
 		t.Fatalf("design id=%s, want UUIDv7", savedDesign.ID)
+	}
+	replayStatus, replayBody := apiFlowRequest(t, client, baseURL, http.MethodPost, "/designs",
+		ownerToken, designBody, "m1-m3-design-key-001")
+	if replayStatus != http.StatusCreated || !jsonEquivalent([]byte(replayBody), []byte(body)) {
+		t.Fatalf("design replay status=%d body=%s, want JSON-equivalent first response %s", replayStatus, replayBody, body)
+	}
+	conflictingDesignBody := bytes.Replace(designBody, []byte(`"wrist_cm": 18`), []byte(`"wrist_cm": 19`), 1)
+	conflictStatus, conflictBody := apiFlowRequest(t, client, baseURL, http.MethodPost, "/designs",
+		ownerToken, conflictingDesignBody, "m1-m3-design-key-001")
+	if conflictStatus != http.StatusConflict || !strings.Contains(conflictBody, "IDEMPOTENCY_CONFLICT") {
+		t.Fatalf("design conflict status=%d body=%s, want 409 IDEMPOTENCY_CONFLICT", conflictStatus, conflictBody)
+	}
+	var designCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM designs d
+		JOIN users u ON u.id = d.user_id
+		WHERE u.clerk_user_id = 'm1-m3-owner'
+	`).Scan(&designCount); err != nil {
+		t.Fatalf("count idempotent designs: %v", err)
+	}
+	if designCount != 1 {
+		t.Fatalf("design count=%d, want one row after replay and conflict", designCount)
 	}
 
 	var ownerCount int
@@ -334,4 +358,12 @@ func decodeAPIData(t *testing.T, body string, target any) {
 	if err := json.Unmarshal(envelope.Data, target); err != nil {
 		t.Fatalf("decode API data %s: %v", body, err)
 	}
+}
+
+func jsonEquivalent(left, right []byte) bool {
+	var leftValue, rightValue any
+	if json.Unmarshal(left, &leftValue) != nil || json.Unmarshal(right, &rightValue) != nil {
+		return false
+	}
+	return reflect.DeepEqual(leftValue, rightValue)
 }

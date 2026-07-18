@@ -42,18 +42,30 @@ func NewCheckoutHandler(addresses *ShippingAddressService, checkout CheckoutOper
 }
 
 func Routes(addresses *ShippingAddressService) httpx.RouterOption {
+	return ShippingAddressRoutes(addresses)
+}
+
+func ShippingAddressRoutes(addresses *ShippingAddressService) httpx.RouterOption {
 	handler := NewHandler(addresses)
 	return func(router *chi.Mux) {
 		router.Put("/checkout/shipping-address", handler.SaveShippingAddress)
 	}
 }
 
-func CheckoutRoutes(addresses *ShippingAddressService, checkout CheckoutOperations) httpx.RouterOption {
-	handler := NewCheckoutHandler(addresses, checkout)
+func CheckoutActionRoutes(checkout CheckoutOperations) httpx.RouterOption {
+	handler := NewCheckoutHandler(nil, checkout)
 	return func(router *chi.Mux) {
-		router.Put("/checkout/shipping-address", handler.SaveShippingAddress)
 		router.Post("/checkout/quote", handler.RepriceCheckout)
 		router.Post("/checkout/payment-intent", handler.CreatePaymentIntent)
+	}
+}
+
+func CheckoutRoutes(addresses *ShippingAddressService, checkout CheckoutOperations) httpx.RouterOption {
+	addressRoutes := ShippingAddressRoutes(addresses)
+	checkoutRoutes := CheckoutActionRoutes(checkout)
+	return func(router *chi.Mux) {
+		addressRoutes(router)
+		checkoutRoutes(router)
 	}
 }
 
