@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestPushTokenOwnership(t *testing.T) {
@@ -74,5 +76,72 @@ func TestPushTokenOwnership(t *testing.T) {
 	}
 	if verified.ID != registered.ID || !verified.Enabled {
 		t.Fatalf("verified token = %+v, want rotated enabled token", verified)
+	}
+}
+
+func TestPushDeliveryReceiptVerification(t *testing.T) {
+	now := time.Date(2026, 7, 18, 16, 0, 0, 0, time.UTC)
+	acceptance := NewNativeAcceptanceService(acceptanceTestVerifier{}, func() time.Time { return now })
+	service := NewPushDeliveryService(acceptance, func() time.Time { return now })
+	binding := acceptanceTestBinding()
+	orderID := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abc")
+	delivery, err := service.RecordDelivery(context.Background(), PushDeliveryInput{
+		UserID:            binding.UserID,
+		OrderID:           orderID,
+		Binding:           binding,
+		ExpoTicketID:      "ticket-1",
+		ExpoTicketStatus:  PushStatusOK,
+		ExpoReceiptID:     "receipt-1",
+		ExpoReceiptStatus: PushStatusOK,
+	})
+	if err != nil {
+		t.Fatalf("record delivery: %v", err)
+	}
+	if _, err := service.VerifyDelivery(context.Background(), delivery.ID, binding); !errors.Is(err, ErrPushDeliveryInvalidState) {
+		t.Fatalf("unconfirmed delivery error = %v, want ErrPushDeliveryInvalidState", err)
+	}
+
+	challenge, err := acceptance.IssueChallenge(context.Background(), binding, AcceptancePurposePushDeliveryConfirm)
+	if err != nil {
+		t.Fatalf("delivery acceptance challenge: %v", err)
+	}
+	token, err := acceptance.Verify(context.Background(), challenge.ID, binding, AcceptancePurposePushDeliveryConfirm, "proof-value")
+	if err != nil {
+		t.Fatalf("delivery acceptance verification: %v", err)
+	}
+	if err := service.ConfirmDevice(context.Background(), delivery.ID, orderID, binding, token.Value); err != nil {
+		t.Fatalf("confirm device delivery: %v", err)
+	}
+	verified, err := service.VerifyDelivery(context.Background(), delivery.ID, binding)
+	if err != nil {
+		t.Fatalf("verify delivered notification: %v", err)
+	}
+	if !verified.Delivered || !verified.DeviceConfirmed {
+		t.Fatalf("verified delivery = %+v, want delivered and device confirmed", verified)
+	}
+}
+
+func TestPushDeviceConfirmation(t *testing.T) {
+	now := time.Date(2026, 7, 18, 16, 30, 0, 0, time.UTC)
+	acceptance := NewNativeAcceptanceService(acceptanceTestVerifier{}, func() time.Time { return now })
+	service := NewPushDeliveryService(acceptance, func() time.Time { return now })
+	binding := acceptanceTestBinding()
+	orderID := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abc")
+	delivery, err := service.RecordDelivery(context.Background(), PushDeliveryInput{
+		UserID:            binding.UserID,
+		OrderID:           orderID,
+		Binding:           binding,
+		ExpoTicketID:      "ticket-2",
+		ExpoTicketStatus:  PushStatusOK,
+		ExpoReceiptID:     "receipt-2",
+		ExpoReceiptStatus: PushStatusOK,
+	})
+	if err != nil {
+		t.Fatalf("record delivery: %v", err)
+	}
+	foreign := binding
+	foreign.UserID++
+	if err := service.ConfirmDevice(context.Background(), delivery.ID, orderID, foreign, "not-a-token"); !errors.Is(err, ErrPushDeliveryForbidden) {
+		t.Fatalf("foreign confirmation error = %v, want ErrPushDeliveryForbidden", err)
 	}
 }
