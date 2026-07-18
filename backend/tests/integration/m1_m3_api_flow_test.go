@@ -76,24 +76,41 @@ func TestM1M3AuthenticatedAPIFlow(t *testing.T) {
 	}
 
 	stonePublicID := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abf")
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO users (public_id, clerk_user_id) VALUES
-			('0198f2a0-3b2c-7d4e-8f90-123456789abc', 'catalog-owner');
-		INSERT INTO uploaded_files (
-			public_id, user_id, object_key, content_type, content_length, sha256,
-			status, expires_at, uploaded_at
-		) VALUES (
-			'0198f2a0-3b2c-7d4e-8f90-123456789abd', 1, 'm1-m3-image',
-			'image/png', 10, repeat('a', 64), 'uploaded',
-			now() + interval '1 hour', now()
-		);
-		INSERT INTO stones (public_id, sku, name, inventory_mode, image_file_id)
-		VALUES ($1, 'm1-m3-stone', 'M1-M3 Stone', 'finite', 1);
-		INSERT INTO stone_prices (stone_id, currency, unit_price_cents, active_from)
-		VALUES (1, 'USD', 100, now());
-		INSERT INTO inventory (stone_id, on_hand) VALUES (1, 100);
-	`, stonePublicID); err != nil {
-		t.Fatalf("seed catalog: %v", err)
+	seedStatements := []struct {
+		query string
+		args  []any
+	}{
+		{
+			query: `INSERT INTO users (public_id, clerk_user_id)
+				VALUES ('0198f2a0-3b2c-7d4e-8f90-123456789abc', 'catalog-owner')`,
+		},
+		{
+			query: `INSERT INTO uploaded_files (
+				public_id, user_id, object_key, content_type, content_length, sha256,
+				status, expires_at, uploaded_at
+			) VALUES (
+				'0198f2a0-3b2c-7d4e-8f90-123456789abd', 1, 'm1-m3-image',
+				'image/png', 10, repeat('a', 64), 'uploaded',
+				now() + interval '1 hour', now()
+			)`,
+		},
+		{
+			query: `INSERT INTO stones (public_id, sku, name, inventory_mode, image_file_id)
+				VALUES ($1, 'm1-m3-stone', 'M1-M3 Stone', 'finite', 1)`,
+			args: []any{stonePublicID},
+		},
+		{
+			query: `INSERT INTO stone_prices (stone_id, currency, unit_price_cents, active_from)
+				VALUES (1, 'USD', 100, now())`,
+		},
+		{
+			query: `INSERT INTO inventory (stone_id, on_hand) VALUES (1, 100)`,
+		},
+	}
+	for _, statement := range seedStatements {
+		if _, err := pool.Exec(ctx, statement.query, statement.args...); err != nil {
+			t.Fatalf("seed catalog: %v", err)
+		}
 	}
 
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
