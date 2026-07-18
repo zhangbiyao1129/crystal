@@ -629,18 +629,20 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 	var itemSnapshot, addressSnapshot, taxBreakdown []byte
 	var quoteKind string
 	err = tx.QueryRow(ctx, `
-		SELECT public_id, cart_public_id, shipping_address_public_id, kind::text,
+		SELECT q.public_id, q.cart_public_id, q.shipping_address_public_id, q.kind::text,
 		       item_snapshot, address_snapshot, tax_breakdown, currency,
 		       subtotal_cents, shipping_cents, tax_cents, total_cents,
 		       stripe_tax_calculation_id, expires_at
-		FROM quotes
-		WHERE public_id = $1
-		  AND kind = 'checkout'
-		  AND cart_public_id = $2
-		  AND shipping_address_public_id = $3
-		  AND expires_at > now()
-		FOR UPDATE
-	`, request.QuoteID, request.CartID, request.AddressID).Scan(
+		FROM quotes q
+		JOIN carts c ON c.public_id = q.cart_public_id AND c.user_id = $4
+		JOIN shipping_addresses sa ON sa.public_id = q.shipping_address_public_id AND sa.user_id = $4
+		WHERE q.public_id = $1
+		  AND q.kind = 'checkout'
+		  AND q.cart_public_id = $2
+		  AND q.shipping_address_public_id = $3
+		  AND q.expires_at > now()
+		  FOR UPDATE
+	`, request.QuoteID, request.CartID, request.AddressID, request.UserID).Scan(
 		&quote.ID, &quote.CartID, &quote.AddressID, &quoteKind,
 		&itemSnapshot, &addressSnapshot, &taxBreakdown, &quote.Currency,
 		&quote.SubtotalCents, &quote.ShippingCents, &quote.TaxCents, &quote.TotalCents,

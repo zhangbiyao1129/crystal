@@ -210,19 +210,27 @@ func RunSQLExpiryOnce(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 	rows.Close()
 
 	for _, item := range expired {
-		if _, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			UPDATE inventory
 			SET reserved = reserved - $2, version = version + 1
 			WHERE stone_id = $1 AND reserved >= $2
-		`, item.stoneID, item.quantity); err != nil {
+		`, item.stoneID, item.quantity)
+		if err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec(ctx, `
+		if tag.RowsAffected() != 1 {
+			return 0, ErrInventoryUnavailable
+		}
+		tag, err = tx.Exec(ctx, `
 			UPDATE inventory_reservations
 			SET status = 'expired', released_at = now()
 			WHERE id = $1 AND status = 'active'
-		`, item.id); err != nil {
+		`, item.id)
+		if err != nil {
 			return 0, err
+		}
+		if tag.RowsAffected() != 1 {
+			return 0, ErrInventoryUnavailable
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE orders

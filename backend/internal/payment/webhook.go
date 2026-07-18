@@ -311,19 +311,27 @@ func consumeSQLReservations(ctx context.Context, tx pgx.Tx, orderID int64) error
 	}
 	rows.Close()
 	for _, item := range reservations {
-		if _, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			UPDATE inventory
 			SET on_hand = on_hand - $2, reserved = reserved - $2, version = version + 1
 			WHERE stone_id = $1 AND on_hand >= $2 AND reserved >= $2
-		`, item.stoneID, item.quantity); err != nil {
+		`, item.stoneID, item.quantity)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
+		if tag.RowsAffected() != 1 {
+			return errors.New("inventory cannot be consumed")
+		}
+		tag, err = tx.Exec(ctx, `
 			UPDATE inventory_reservations
 			SET status = 'consumed'
 			WHERE order_id = $1 AND stone_id = $2 AND status = 'active'
-		`, orderID, item.stoneID); err != nil {
+		`, orderID, item.stoneID)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errors.New("reservation cannot be consumed")
 		}
 	}
 	return nil
@@ -358,19 +366,27 @@ func releaseSQLReservations(ctx context.Context, tx pgx.Tx, orderID int64) error
 	}
 	rows.Close()
 	for _, item := range reservations {
-		if _, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			UPDATE inventory
 			SET reserved = reserved - $2, version = version + 1
 			WHERE stone_id = $1 AND reserved >= $2
-		`, item.stoneID, item.quantity); err != nil {
+		`, item.stoneID, item.quantity)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
+		if tag.RowsAffected() != 1 {
+			return errors.New("inventory cannot be released")
+		}
+		tag, err = tx.Exec(ctx, `
 			UPDATE inventory_reservations
 			SET status = 'released', released_at = now()
 			WHERE order_id = $1 AND stone_id = $2 AND status = 'active'
-		`, orderID, item.stoneID); err != nil {
+		`, orderID, item.stoneID)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errors.New("reservation cannot be released")
 		}
 	}
 	return nil
