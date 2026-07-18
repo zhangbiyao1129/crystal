@@ -1,0 +1,22 @@
+{
+  "operationId": "transitionOrderStatus",
+  "method": "PATCH",
+  "path": "/admin/orders/0198f2a0-3b2c-7d4e-8f90-123456789abc/status",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "Prefer": "code=409"
+  },
+  "expect_status": 409,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "INVALID_STATE",
+    "IDEMPOTENCY_CONFLICT"
+  ],
+  "body": {
+    "status": "in_production",
+    "reason": "x"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "operationId": "verifyPushTokenRegistration",
+  "method": "GET",
+  "path": "/devices/push-tokens/verification",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "X-Native-Build-Id": "x",
+    "X-Native-Platform": "ios",
+    "X-Native-Device-Id-SHA256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "Prefer": "code=403"
+  },
+  "expect_status": 403,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "FORBIDDEN"
+  ]
+}

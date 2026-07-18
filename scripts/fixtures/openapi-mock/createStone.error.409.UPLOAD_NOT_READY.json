@@ -1,0 +1,26 @@
+{
+  "operationId": "createStone",
+  "method": "POST",
+  "path": "/admin/stones",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "Prefer": "code=409"
+  },
+  "expect_status": 409,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "UPLOAD_NOT_READY",
+    "IDEMPOTENCY_CONFLICT"
+  ],
+  "body": {
+    "sku": "x",
+    "name": "x",
+    "inventory_mode": "finite",
+    "unit_price_cents": 0,
+    "active": true,
+    "image_file_id": "0198f2a0-3b2c-7d4e-8f90-123456789abc"
+  }
+}

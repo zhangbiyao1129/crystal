@@ -1,0 +1,25 @@
+{
+  "operationId": "updateStone",
+  "method": "PATCH",
+  "path": "/admin/stones/0198f2a0-3b2c-7d4e-8f90-123456789abc",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "Prefer": "code=403"
+  },
+  "expect_status": 403,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "FORBIDDEN"
+  ],
+  "body": {
+    "sku": "x",
+    "name": "x",
+    "inventory_mode": "finite",
+    "unit_price_cents": 0,
+    "active": true,
+    "image_file_id": "0198f2a0-3b2c-7d4e-8f90-123456789abc"
+  }
+}

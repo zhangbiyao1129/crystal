@@ -1,0 +1,15 @@
+{
+  "operationId": "getOrder",
+  "method": "GET",
+  "path": "/orders/0198f2a0-3b2c-7d4e-8f90-123456789abc",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Prefer": "code=404"
+  },
+  "expect_status": 404,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "NOT_FOUND"
+  ]
+}

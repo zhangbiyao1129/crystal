@@ -1,0 +1,22 @@
+{
+  "operationId": "createRefund",
+  "method": "POST",
+  "path": "/admin/refunds",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "Prefer": "code=403"
+  },
+  "expect_status": 403,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "FORBIDDEN"
+  ],
+  "body": {
+    "order_id": "0198f2a0-3b2c-7d4e-8f90-123456789abc",
+    "restore_inventory": true,
+    "reason": "x"
+  }
+}

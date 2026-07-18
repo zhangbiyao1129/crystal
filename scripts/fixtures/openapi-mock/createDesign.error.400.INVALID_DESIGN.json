@@ -1,0 +1,28 @@
+{
+  "operationId": "createDesign",
+  "method": "POST",
+  "path": "/designs",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "Prefer": "code=400"
+  },
+  "expect_status": 400,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "INVALID_DESIGN"
+  ],
+  "body": {
+    "bead_size_mm": 4,
+    "wrist_cm": 12,
+    "items": [
+      {
+        "stone_id": "0198f2a0-3b2c-7d4e-8f90-123456789abc",
+        "position": 1,
+        "bead_count": 1
+      }
+    ]
+  }
+}

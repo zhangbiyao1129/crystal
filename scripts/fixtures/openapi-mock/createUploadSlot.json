@@ -1,0 +1,18 @@
+{
+  "operationId": "createUploadSlot",
+  "method": "POST",
+  "path": "/uploads/presign",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx"
+  },
+  "expect_status": 201,
+  "envelope": "success",
+  "body": {
+    "content_type": "image/jpeg",
+    "content_length": 1,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "operationId": "verifyNativeAttestation",
+  "method": "POST",
+  "path": "/native/attestations/verify",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "X-Native-Build-Id": "x",
+    "X-Native-Platform": "ios",
+    "X-Native-Device-Id-SHA256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "expect_status": 200,
+  "envelope": "success",
+  "body": {
+    "challenge_id": "0198f2a0-3b2c-7d4e-8f90-123456789abc",
+    "proof": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+}

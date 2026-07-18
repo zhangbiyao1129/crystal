@@ -1,0 +1,19 @@
+{
+  "operationId": "receiveStripeWebhook",
+  "method": "POST",
+  "path": "/webhooks/stripe",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Stripe-Signature": "x",
+    "Prefer": "code=400"
+  },
+  "expect_status": 400,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "INVALID_SIGNATURE"
+  ],
+  "body": {
+  }
+}

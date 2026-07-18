@@ -1,0 +1,27 @@
+{
+  "operationId": "saveShippingAddress",
+  "method": "PUT",
+  "path": "/checkout/shipping-address",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "Prefer": "code=409"
+  },
+  "expect_status": 409,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "IDEMPOTENCY_CONFLICT"
+  ],
+  "body": {
+    "recipient_name": "x",
+    "line1": "x",
+    "line2": "x",
+    "city": "x",
+    "state": "CA",
+    "postal_code": "xxxxx",
+    "country": "US",
+    "phone": "xxxxxxx"
+  }
+}

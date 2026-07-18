@@ -1,0 +1,22 @@
+{
+  "operationId": "replaceUSShippingRate",
+  "method": "PUT",
+  "path": "/admin/shipping-rates/us",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "Prefer": "code=409"
+  },
+  "expect_status": 409,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "IDEMPOTENCY_CONFLICT"
+  ],
+  "body": {
+    "name": "x",
+    "amount_cents": 0,
+    "reason": "x"
+  }
+}

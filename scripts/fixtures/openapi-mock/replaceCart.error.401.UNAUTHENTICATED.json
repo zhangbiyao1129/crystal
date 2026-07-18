@@ -1,0 +1,22 @@
+{
+  "operationId": "replaceCart",
+  "method": "PUT",
+  "path": "/cart",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "Prefer": "code=401"
+  },
+  "expect_status": 401,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "UNAUTHENTICATED"
+  ],
+  "body": {
+    "quote_ids": [
+      "0198f2a0-3b2c-7d4e-8f90-123456789abc"
+    ]
+  }
+}

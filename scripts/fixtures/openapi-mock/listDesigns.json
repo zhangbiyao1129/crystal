@@ -1,0 +1,11 @@
+{
+  "operationId": "listDesigns",
+  "method": "GET",
+  "path": "/designs",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture"
+  },
+  "expect_status": 200,
+  "envelope": "success"
+}

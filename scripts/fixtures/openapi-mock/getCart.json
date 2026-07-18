@@ -1,0 +1,11 @@
+{
+  "operationId": "getCart",
+  "method": "GET",
+  "path": "/cart",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture"
+  },
+  "expect_status": 200,
+  "envelope": "success"
+}

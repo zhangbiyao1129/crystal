@@ -1,0 +1,15 @@
+{
+  "operationId": "listOrders",
+  "method": "GET",
+  "path": "/orders",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Prefer": "code=400"
+  },
+  "expect_status": 400,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "INVALID_INPUT"
+  ]
+}

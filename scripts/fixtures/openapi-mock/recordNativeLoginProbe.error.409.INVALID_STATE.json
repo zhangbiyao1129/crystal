@@ -1,0 +1,26 @@
+{
+  "operationId": "recordNativeLoginProbe",
+  "method": "POST",
+  "path": "/native/login-probes",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "X-Native-Build-Id": "x",
+    "X-Native-Platform": "ios",
+    "X-Native-Device-Id-SHA256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "X-Native-Is-Physical": "true",
+    "X-Native-Acceptance-Attestation": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "Prefer": "code=409"
+  },
+  "expect_status": 409,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "INVALID_STATE",
+    "IDEMPOTENCY_CONFLICT"
+  ],
+  "body": {
+    "provider": "Apple"
+  }
+}

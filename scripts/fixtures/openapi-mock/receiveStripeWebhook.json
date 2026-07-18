@@ -1,0 +1,15 @@
+{
+  "operationId": "receiveStripeWebhook",
+  "method": "POST",
+  "path": "/webhooks/stripe",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Stripe-Signature": "x"
+  },
+  "expect_status": 200,
+  "envelope": "success",
+  "body": {
+  }
+}

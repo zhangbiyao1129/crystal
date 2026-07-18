@@ -1,0 +1,15 @@
+{
+  "operationId": "createNativeAttestationChallenge",
+  "method": "POST",
+  "path": "/native/attestations/challenge",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "X-Native-Build-Id": "x",
+    "X-Native-Platform": "ios",
+    "X-Native-Device-Id-SHA256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "expect_status": 201,
+  "envelope": "success"
+}

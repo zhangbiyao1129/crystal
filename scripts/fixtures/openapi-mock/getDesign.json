@@ -1,0 +1,11 @@
+{
+  "operationId": "getDesign",
+  "method": "GET",
+  "path": "/designs/0198f2a0-3b2c-7d4e-8f90-123456789abc",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture"
+  },
+  "expect_status": 200,
+  "envelope": "success"
+}

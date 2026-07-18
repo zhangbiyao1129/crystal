@@ -1,0 +1,17 @@
+{
+  "operationId": "changeUserRole",
+  "method": "PATCH",
+  "path": "/admin/users/0198f2a0-3b2c-7d4e-8f90-123456789abc/role",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx"
+  },
+  "expect_status": 200,
+  "envelope": "success",
+  "body": {
+    "role": "customer",
+    "reason": "x"
+  }
+}

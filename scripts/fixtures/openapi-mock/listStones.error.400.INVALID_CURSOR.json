@@ -1,0 +1,15 @@
+{
+  "operationId": "listStones",
+  "method": "GET",
+  "path": "/stones",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Prefer": "code=400"
+  },
+  "expect_status": 400,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "INVALID_CURSOR"
+  ]
+}

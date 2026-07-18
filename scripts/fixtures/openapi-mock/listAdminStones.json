@@ -1,0 +1,11 @@
+{
+  "operationId": "listAdminStones",
+  "method": "GET",
+  "path": "/admin/stones",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture"
+  },
+  "expect_status": 200,
+  "envelope": "success"
+}

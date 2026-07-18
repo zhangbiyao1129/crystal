@@ -1,0 +1,242 @@
+{
+  "getMe": [
+    "getMe.json"
+  ],
+  "listStones": [
+    "listStones.json",
+    "listStones.error.400.INVALID_CURSOR.json"
+  ],
+  "listDesigns": [
+    "listDesigns.json"
+  ],
+  "createDesign": [
+    "createDesign.json",
+    "createDesign.error.400.INVALID_DESIGN.json",
+    "createDesign.error.403.FORBIDDEN.json",
+    "createDesign.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "getDesign": [
+    "getDesign.json"
+  ],
+  "updateDesign": [
+    "updateDesign.json",
+    "updateDesign.error.400.INVALID_DESIGN.json",
+    "updateDesign.error.403.FORBIDDEN.json",
+    "updateDesign.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "createQuote": [
+    "createQuote.json",
+    "createQuote.error.400.OUT_OF_STOCK.json",
+    "createQuote.error.401.UNAUTHENTICATED.json",
+    "createQuote.error.403.FORBIDDEN.json",
+    "createQuote.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "getCart": [
+    "getCart.json"
+  ],
+  "replaceCart": [
+    "replaceCart.json",
+    "replaceCart.error.400.QUOTE_EXPIRED.json",
+    "replaceCart.error.401.UNAUTHENTICATED.json",
+    "replaceCart.error.403.FORBIDDEN.json",
+    "replaceCart.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "saveShippingAddress": [
+    "saveShippingAddress.json",
+    "saveShippingAddress.error.400.INVALID_ADDRESS.json",
+    "saveShippingAddress.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "repriceCheckout": [
+    "repriceCheckout.json",
+    "repriceCheckout.error.400.CART_EMPTY.json",
+    "repriceCheckout.error.400.ADDRESS_REQUIRED.json",
+    "repriceCheckout.error.400.TAX_UNAVAILABLE.json",
+    "repriceCheckout.error.401.UNAUTHENTICATED.json",
+    "repriceCheckout.error.403.FORBIDDEN.json",
+    "repriceCheckout.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "createNativeAttestationChallenge": [
+    "createNativeAttestationChallenge.json",
+    "createNativeAttestationChallenge.error.400.INVALID_INPUT.json",
+    "createNativeAttestationChallenge.error.403.FORBIDDEN.json",
+    "createNativeAttestationChallenge.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "verifyNativeAttestation": [
+    "verifyNativeAttestation.json",
+    "verifyNativeAttestation.error.400.INVALID_INPUT.json",
+    "verifyNativeAttestation.error.403.FORBIDDEN.json",
+    "verifyNativeAttestation.error.409.INVALID_STATE.json",
+    "verifyNativeAttestation.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "createNativeAcceptanceChallenge": [
+    "createNativeAcceptanceChallenge.json",
+    "createNativeAcceptanceChallenge.error.400.INVALID_INPUT.json",
+    "createNativeAcceptanceChallenge.error.403.FORBIDDEN.json",
+    "createNativeAcceptanceChallenge.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "verifyNativeAcceptance": [
+    "verifyNativeAcceptance.json",
+    "verifyNativeAcceptance.error.400.INVALID_INPUT.json",
+    "verifyNativeAcceptance.error.403.FORBIDDEN.json",
+    "verifyNativeAcceptance.error.409.INVALID_STATE.json",
+    "verifyNativeAcceptance.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "recordNativeLoginProbe": [
+    "recordNativeLoginProbe.json",
+    "recordNativeLoginProbe.error.400.INVALID_INPUT.json",
+    "recordNativeLoginProbe.error.403.FORBIDDEN.json",
+    "recordNativeLoginProbe.error.409.INVALID_STATE.json",
+    "recordNativeLoginProbe.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "verifyNativeLoginProbe": [
+    "verifyNativeLoginProbe.json",
+    "verifyNativeLoginProbe.error.403.FORBIDDEN.json",
+    "verifyNativeLoginProbe.error.404.NOT_FOUND.json"
+  ],
+  "recordNativeFlowStep": [
+    "recordNativeFlowStep.json",
+    "recordNativeFlowStep.error.400.INVALID_INPUT.json",
+    "recordNativeFlowStep.error.403.FORBIDDEN.json",
+    "recordNativeFlowStep.error.409.INVALID_STATE.json",
+    "recordNativeFlowStep.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "verifyNativeFlowStep": [
+    "verifyNativeFlowStep.json",
+    "verifyNativeFlowStep.error.403.FORBIDDEN.json",
+    "verifyNativeFlowStep.error.404.NOT_FOUND.json"
+  ],
+  "createPaymentIntent": [
+    "createPaymentIntent.json",
+    "createPaymentIntent.error.400.OUT_OF_STOCK.json",
+    "createPaymentIntent.error.400.QUOTE_EXPIRED.json",
+    "createPaymentIntent.error.400.TAX_UNAVAILABLE.json",
+    "createPaymentIntent.error.400.INVALID_INPUT.json",
+    "createPaymentIntent.error.403.FORBIDDEN.json",
+    "createPaymentIntent.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "getOrder": [
+    "getOrder.json",
+    "getOrder.error.400.INVALID_INPUT.json",
+    "getOrder.error.403.FORBIDDEN.json",
+    "getOrder.error.404.NOT_FOUND.json"
+  ],
+  "listOrders": [
+    "listOrders.json",
+    "listOrders.error.400.INVALID_INPUT.json",
+    "listOrders.error.401.UNAUTHENTICATED.json"
+  ],
+  "receiveStripeWebhook": [
+    "receiveStripeWebhook.json",
+    "receiveStripeWebhook.error.400.INVALID_SIGNATURE.json"
+  ],
+  "createUploadSlot": [
+    "createUploadSlot.json",
+    "createUploadSlot.error.400.INVALID_UPLOAD.json",
+    "createUploadSlot.error.403.FORBIDDEN.json",
+    "createUploadSlot.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "completeUpload": [
+    "completeUpload.json",
+    "completeUpload.error.400.UPLOAD_EXPIRED.json",
+    "completeUpload.error.400.UPLOAD_MISMATCH.json",
+    "completeUpload.error.403.FORBIDDEN.json",
+    "completeUpload.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "registerPushToken": [
+    "registerPushToken.json",
+    "registerPushToken.error.400.INVALID_INPUT.json",
+    "registerPushToken.error.403.FORBIDDEN.json",
+    "registerPushToken.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "verifyPushTokenRegistration": [
+    "verifyPushTokenRegistration.json",
+    "verifyPushTokenRegistration.error.403.FORBIDDEN.json",
+    "verifyPushTokenRegistration.error.404.NOT_FOUND.json"
+  ],
+  "confirmPushDeliveryOnDevice": [
+    "confirmPushDeliveryOnDevice.json",
+    "confirmPushDeliveryOnDevice.error.403.FORBIDDEN.json",
+    "confirmPushDeliveryOnDevice.error.409.INVALID_STATE.json",
+    "confirmPushDeliveryOnDevice.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "verifyPushDelivery": [
+    "verifyPushDelivery.json",
+    "verifyPushDelivery.error.403.FORBIDDEN.json",
+    "verifyPushDelivery.error.404.NOT_FOUND.json",
+    "verifyPushDelivery.error.409.INVALID_STATE.json"
+  ],
+  "listAdminOrders": [
+    "listAdminOrders.json",
+    "listAdminOrders.error.400.INVALID_CURSOR.json",
+    "listAdminOrders.error.403.FORBIDDEN.json"
+  ],
+  "getAdminOrder": [
+    "getAdminOrder.json"
+  ],
+  "createShipment": [
+    "createShipment.json",
+    "createShipment.error.403.FORBIDDEN.json",
+    "createShipment.error.409.INVALID_STATE.json",
+    "createShipment.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "createRefund": [
+    "createRefund.json",
+    "createRefund.error.403.FORBIDDEN.json",
+    "createRefund.error.409.INVALID_STATE.json",
+    "createRefund.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "retryRefund": [
+    "retryRefund.json",
+    "retryRefund.error.403.FORBIDDEN.json",
+    "retryRefund.error.409.INVALID_STATE.json",
+    "retryRefund.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "listAdminStones": [
+    "listAdminStones.json",
+    "listAdminStones.error.400.INVALID_CURSOR.json",
+    "listAdminStones.error.403.FORBIDDEN.json"
+  ],
+  "createStone": [
+    "createStone.json",
+    "createStone.error.400.INVALID_INPUT.json",
+    "createStone.error.403.FORBIDDEN.json",
+    "createStone.error.409.UPLOAD_NOT_READY.json",
+    "createStone.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "updateStone": [
+    "updateStone.json",
+    "updateStone.error.400.INVALID_INPUT.json",
+    "updateStone.error.403.FORBIDDEN.json",
+    "updateStone.error.409.UPLOAD_NOT_READY.json",
+    "updateStone.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "replaceUSShippingRate": [
+    "replaceUSShippingRate.json",
+    "replaceUSShippingRate.error.400.INVALID_INPUT.json",
+    "replaceUSShippingRate.error.403.FORBIDDEN.json",
+    "replaceUSShippingRate.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "adjustInventory": [
+    "adjustInventory.json",
+    "adjustInventory.error.400.INVALID_INPUT.json",
+    "adjustInventory.error.403.FORBIDDEN.json",
+    "adjustInventory.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "transitionOrderStatus": [
+    "transitionOrderStatus.json",
+    "transitionOrderStatus.error.403.FORBIDDEN.json",
+    "transitionOrderStatus.error.409.INVALID_STATE.json",
+    "transitionOrderStatus.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "listAdminUsers": [
+    "listAdminUsers.json"
+  ],
+  "changeUserRole": [
+    "changeUserRole.json",
+    "changeUserRole.error.403.FORBIDDEN.json",
+    "changeUserRole.error.409.IDEMPOTENCY_CONFLICT.json"
+  ],
+  "listAuditLogs": [
+    "listAuditLogs.json"
+  ]
+}

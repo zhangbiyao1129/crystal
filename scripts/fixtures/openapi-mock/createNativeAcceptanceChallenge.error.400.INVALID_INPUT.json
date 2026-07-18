@@ -1,0 +1,23 @@
+{
+  "operationId": "createNativeAcceptanceChallenge",
+  "method": "POST",
+  "path": "/native/acceptance-attestations/challenge",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "X-Native-Build-Id": "x",
+    "X-Native-Platform": "ios",
+    "X-Native-Device-Id-SHA256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "Prefer": "code=400"
+  },
+  "expect_status": 400,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "INVALID_INPUT"
+  ],
+  "body": {
+    "purpose": "login_probe"
+  }
+}

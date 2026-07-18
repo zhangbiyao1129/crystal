@@ -1,0 +1,15 @@
+{
+  "operationId": "listOrders",
+  "method": "GET",
+  "path": "/orders",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Prefer": "code=401"
+  },
+  "expect_status": 401,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "UNAUTHENTICATED"
+  ]
+}

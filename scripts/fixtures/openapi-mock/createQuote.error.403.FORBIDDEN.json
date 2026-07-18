@@ -1,0 +1,16 @@
+{
+  "operationId": "createQuote",
+  "method": "POST",
+  "path": "/designs/0198f2a0-3b2c-7d4e-8f90-123456789abc/quotes",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "Prefer": "code=403"
+  },
+  "expect_status": 403,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "FORBIDDEN"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "operationId": "verifyNativeAttestation",
+  "method": "POST",
+  "path": "/native/attestations/verify",
+  "headers": {
+    "Accept": "application/json",
+    "Authorization": "Bearer test-token-fixture",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "xxxxxxxxxxxxxxxx",
+    "X-Native-Build-Id": "x",
+    "X-Native-Platform": "ios",
+    "X-Native-Device-Id-SHA256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "Prefer": "code=409"
+  },
+  "expect_status": 409,
+  "envelope": "error",
+  "expect_error_code_in": [
+    "INVALID_STATE",
+    "IDEMPOTENCY_CONFLICT"
+  ],
+  "body": {
+    "challenge_id": "0198f2a0-3b2c-7d4e-8f90-123456789abc",
+    "proof": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+}
