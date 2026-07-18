@@ -24,6 +24,7 @@ services:
         NO_PROXY: ${NO_PROXY:-}
     environment:
       AURA_HTTP_ADDRESS: :8080
+      DATABASE_URL: postgres://aura:aura-local@postgres:5432/aura?sslmode=disable
     depends_on:
       postgres:
         condition: service_healthy

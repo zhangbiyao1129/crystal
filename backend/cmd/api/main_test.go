@@ -1,0 +1,53 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/zhangxiuzi/crystal/backend/internal/catalog"
+)
+
+type routeCatalogRepository struct{}
+
+func (routeCatalogRepository) FindStoneWithActivePrice(context.Context, uuid.UUID) (catalog.Stone, error) {
+	return catalog.Stone{}, catalog.ErrStoneNotFound
+}
+
+func (routeCatalogRepository) ListActiveStones(context.Context, *uuid.UUID, int) ([]catalog.Stone, error) {
+	return []catalog.Stone{}, nil
+}
+
+func TestM3RoutesAreMounted(t *testing.T) {
+	catalogService := catalog.NewService(routeCatalogRepository{})
+	handler := newM3RouterWithServices(catalogService, nil, nil, nil)
+
+	tests := []struct {
+		name   string
+		method string
+		path   string
+		status int
+	}{
+		{name: "public stones", method: http.MethodGet, path: "/stones", status: http.StatusOK},
+		{name: "design list", method: http.MethodGet, path: "/designs", status: http.StatusUnauthorized},
+		{name: "design create", method: http.MethodPost, path: "/designs", status: http.StatusUnauthorized},
+		{name: "design quote", method: http.MethodPost, path: "/designs/0198f2a0-3b2c-7d4e-8f90-123456789abc/quotes", status: http.StatusUnauthorized},
+		{name: "cart get", method: http.MethodGet, path: "/cart", status: http.StatusUnauthorized},
+		{name: "cart replace", method: http.MethodPut, path: "/cart", status: http.StatusUnauthorized},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(test.method, test.path, nil)
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			if response.Code != test.status {
+				t.Fatalf("status = %d, want %d", response.Code, test.status)
+			}
+		})
+	}
+}
