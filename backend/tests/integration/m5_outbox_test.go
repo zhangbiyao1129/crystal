@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -79,5 +80,45 @@ func TestM5SQLTransactionalOutbox(t *testing.T) {
 		t.Fatalf("claim completed job: %v", err)
 	} else if len(jobs) != 0 {
 		t.Fatalf("reclaimed completed jobs = %d, want 0", len(jobs))
+	}
+}
+
+func TestM5SQLWorkerRetryAndDeadLetter(t *testing.T) {
+	env := newM4TestEnv(t)
+	store := notification.NewSQLStore(env.pool)
+	ctx := context.Background()
+	if err := store.Enqueue(ctx, "notification.email", map[string]any{"order_id": "0198f2a0-3b2c-7d4e-8f90-123456789abc"}); err != nil {
+		t.Fatalf("enqueue worker job: %v", err)
+	}
+	worker := notification.NewWorker(store, func(context.Context, notification.Job) error {
+		return errors.New("provider unavailable")
+	}, notification.WorkerOptions{
+		BatchSize:   1,
+		Lease:       time.Second,
+		MaxAttempts: 3,
+		Backoff:     time.Nanosecond,
+	})
+
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := worker.RunOnce(ctx); err != nil {
+			t.Fatalf("worker attempt %d: %v", attempt+1, err)
+		}
+		if attempt < 2 {
+			if _, err := env.pool.Exec(ctx, `
+				UPDATE outbox_jobs
+				SET available_at = now() - interval '1 second'
+				WHERE status = 'pending'
+			`); err != nil {
+				t.Fatalf("release retry attempt %d: %v", attempt+1, err)
+			}
+		}
+	}
+	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM outbox_jobs WHERE status = 'dead' AND attempts = 3"); got != 1 {
+		t.Fatalf("dead outbox rows = %d, want 1", got)
+	}
+	if jobs, err := store.Claim(ctx, 1, time.Second); err != nil {
+		t.Fatalf("claim dead job: %v", err)
+	} else if len(jobs) != 0 {
+		t.Fatalf("claimed dead jobs = %d, want 0", len(jobs))
 	}
 }

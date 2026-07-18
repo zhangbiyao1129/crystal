@@ -159,8 +159,35 @@ func (s *SQLStore) Complete(ctx context.Context, jobID int64) error {
 	return nil
 }
 
+func (s *SQLStore) Fail(ctx context.Context, jobID int64, maxAttempts int, backoff time.Duration) error {
+	if maxAttempts <= 0 {
+		maxAttempts = 5
+	}
+	if backoff < 0 {
+		backoff = 0
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE outbox_jobs
+		SET status = CASE WHEN attempts >= $2 THEN 'dead'::outbox_status ELSE 'pending'::outbox_status END,
+		    lease_until = NULL,
+		    available_at = CASE
+		      WHEN attempts >= $2 THEN available_at
+		      ELSE now() + make_interval(secs => $3::double precision)
+		    END
+		WHERE id = $1 AND status = 'leased'
+	`, jobID, maxAttempts, math.Ceil(backoff.Seconds()))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrOutboxJobNotLeased
+	}
+	return nil
+}
+
 var _ interface {
 	Enqueue(context.Context, string, any) error
 	Claim(context.Context, int, time.Duration) ([]Job, error)
 	Complete(context.Context, int64) error
+	Fail(context.Context, int64, int, time.Duration) error
 } = (*SQLStore)(nil)
