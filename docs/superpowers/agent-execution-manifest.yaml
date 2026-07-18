@@ -59,7 +59,7 @@ tasks:
   - id: T04
     title: Catalog design quote and cart
     depends_on: [T03]
-    status: planned
+    status: active
     plan_section: "阶段 T04：商品、设计、报价与购物袋"
     required_evidence: [catalog_rule, design_limits, design_persistence, quote_rules, quote_snapshot, ownership, multi_quote_cart]
     evidence_from_units: {catalog_rule: U013, design_limits: U014, design_persistence: U014, quote_rules: U015, quote_snapshot: U015, ownership: U016, multi_quote_cart: U016}
