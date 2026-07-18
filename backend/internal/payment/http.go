@@ -91,23 +91,37 @@ func (h *RefundHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	var input struct {
 		OrderID          string `json:"order_id"`
-		RestoreInventory bool   `json:"restore_inventory"`
+		RestoreInventory *bool  `json:"restore_inventory"`
 		Reason           string `json:"reason"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid refund")
 		return
 	}
-	refund, err := h.service.CreateRefund(r.Context(), RefundRequest{
-		ActorRole: user.Role, OrderID: input.OrderID,
-		RestoreInventory: input.RestoreInventory, RestoreInventorySet: true,
-		Reason: input.Reason,
-	})
+	request, err := parseRefundRequest(user.Role, input.OrderID, input.RestoreInventory, input.Reason)
+	if err != nil {
+		writeRefundError(w, r, err)
+		return
+	}
+	refund, err := h.service.CreateRefund(r.Context(), request)
 	if err != nil {
 		writeRefundError(w, r, err)
 		return
 	}
 	httpx.WriteEnvelope(w, r, http.StatusCreated, refund)
+}
+
+func parseRefundRequest(actorRole, orderID string, restoreInventory *bool, reason string) (RefundRequest, error) {
+	if restoreInventory == nil {
+		return RefundRequest{}, ErrRefundPolicyRequired
+	}
+	return RefundRequest{
+		ActorRole:           actorRole,
+		OrderID:             orderID,
+		RestoreInventory:    *restoreInventory,
+		RestoreInventorySet: true,
+		Reason:              reason,
+	}, nil
 }
 
 func (h *RefundHandler) Retry(w http.ResponseWriter, r *http.Request) {

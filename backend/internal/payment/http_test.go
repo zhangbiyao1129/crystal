@@ -3,6 +3,7 @@ package payment
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,5 +34,28 @@ func TestWebhookHandlerParsesRefundIdentifiers(t *testing.T) {
 	}
 	if processor.event.RefundID != "refund-1" || processor.event.StripeRefundID != "re_1" {
 		t.Fatalf("event = %+v, want refund identifiers", processor.event)
+	}
+}
+
+func TestParseRefundRequestRequiresExplicitInventoryPolicy(t *testing.T) {
+	var missing struct {
+		OrderID          string `json:"order_id"`
+		RestoreInventory *bool  `json:"restore_inventory"`
+		Reason           string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(`{"order_id":"order-1","reason":"customer request"}`), &missing); err != nil {
+		t.Fatalf("decode missing policy: %v", err)
+	}
+	if _, err := parseRefundRequest("admin", missing.OrderID, missing.RestoreInventory, missing.Reason); err != ErrRefundPolicyRequired {
+		t.Fatalf("missing policy error = %v, want ErrRefundPolicyRequired", err)
+	}
+
+	restore := false
+	request, err := parseRefundRequest("admin", missing.OrderID, &restore, missing.Reason)
+	if err != nil {
+		t.Fatalf("explicit false policy: %v", err)
+	}
+	if request.RestoreInventory || !request.RestoreInventorySet {
+		t.Fatalf("request = %+v, want explicit false policy", request)
 	}
 }
