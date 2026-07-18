@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zhangxiuzi/crystal/backend/internal/notification"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 var (
@@ -58,6 +60,27 @@ func (s *SQLAdminStatusService) Transition(
 		return AdminStatusTransitionResult{}, err
 	}
 	defer tx.Rollback(ctx)
+
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return AdminStatusTransitionResult{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return AdminStatusTransitionResult{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return AdminStatusTransitionResult{}, err
+			}
+			var result AdminStatusTransitionResult
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &result); err != nil {
+				return AdminStatusTransitionResult{}, err
+			}
+			return result, nil
+		}
+	}
 
 	var internalID int64
 	var current string
@@ -110,8 +133,22 @@ func (s *SQLAdminStatusService) Transition(
 	if err := notification.EnqueueTx(ctx, tx, "order.status_changed", payload); err != nil {
 		return AdminStatusTransitionResult{}, err
 	}
+	result := AdminStatusTransitionResult{ID: orderID, Status: to}
+	if hasIdempotency {
+		responseBody, err := httpx.MarshalEnvelope(result, httpx.RequestID(ctx))
+		if err != nil {
+			return AdminStatusTransitionResult{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusOK,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return AdminStatusTransitionResult{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return AdminStatusTransitionResult{}, err
 	}
-	return AdminStatusTransitionResult{ID: orderID, Status: to}, nil
+	return result, nil
 }

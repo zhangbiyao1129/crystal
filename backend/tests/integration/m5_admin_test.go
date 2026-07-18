@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/zhangxiuzi/crystal/backend/internal/order"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 func TestM5SQLAdminOrderTransitionWritesAuditAndOutbox(t *testing.T) {
@@ -76,5 +77,48 @@ func TestM5SQLAdminOrderTransitionRejectsIllegalStateWithoutSideEffects(t *testi
 	}
 	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM outbox_jobs"); got != 0 {
 		t.Fatalf("outbox rows = %d, want 0", got)
+	}
+}
+
+func TestM5SQLAdminOrderTransitionIdempotencyReplaysWithoutDuplicateSideEffects(t *testing.T) {
+	env := newM4TestEnv(t)
+	fixture := seedM4Fixture(t, env.pool, 10)
+	_, orderPublicID := insertM4Order(t, env.pool, fixture, "paid", 100)
+	service := order.NewSQLAdminStatusService(env.pool)
+	ctx := httpx.WithIdempotencyRequest(context.Background(), httpx.IdempotencyRequest{
+		UserID:      fixture.userID,
+		Route:       "PATCH /admin/orders/" + orderPublicID.String() + "/status",
+		Key:         "admin-transition-key-01",
+		RequestHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	})
+
+	first, err := service.Transition(
+		ctx,
+		order.AdminStatusActor{UserID: fixture.userID, Role: "admin"},
+		orderPublicID,
+		order.OrderInProduction,
+		"production started",
+	)
+	if err != nil {
+		t.Fatalf("first transition: %v", err)
+	}
+	second, err := service.Transition(
+		ctx,
+		order.AdminStatusActor{UserID: fixture.userID, Role: "admin"},
+		orderPublicID,
+		order.OrderInProduction,
+		"production started",
+	)
+	if err != nil {
+		t.Fatalf("replayed transition: %v", err)
+	}
+	if second != first {
+		t.Fatalf("replayed result = %+v, want %+v", second, first)
+	}
+	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM audit_logs WHERE target_public_id = $1", orderPublicID); got != 1 {
+		t.Fatalf("audit rows = %d, want 1", got)
+	}
+	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM outbox_jobs WHERE topic = 'order.status_changed'"); got != 1 {
+		t.Fatalf("outbox rows = %d, want 1", got)
 	}
 }
