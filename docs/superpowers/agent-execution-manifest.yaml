@@ -73,7 +73,7 @@ tasks:
   - id: T06
     title: Worker notifications storage and admin APIs
     depends_on: [T05]
-    status: planned
+    status: active
     plan_section: "阶段 T06：Outbox、通知、图片与管理操作"
     required_evidence: [outbox_atomicity, storage_push, worker_retry, notification_delivery, refund_reconciliation_schedule, admin_audit, audit_redaction, admin_authorization, upload_binding, role_management, order_state_transition, price_history, shipping_rate_atomicity]
     evidence_from_units: {outbox_atomicity: U022, storage_push: U022A, worker_retry: U023, notification_delivery: U023, refund_reconciliation_schedule: U023, admin_audit: U024, audit_redaction: U024, admin_authorization: U024, upload_binding: U024, role_management: U024, order_state_transition: U024, price_history: U024, shipping_rate_atomicity: U024}
