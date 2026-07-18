@@ -258,6 +258,26 @@ func (s *SQLNativeAcceptanceService) RecordLoginProbe(ctx context.Context, token
 		return LoginProbe{}, err
 	}
 	defer tx.Rollback(ctx)
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return LoginProbe{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return LoginProbe{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return LoginProbe{}, err
+			}
+			var probe LoginProbe
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &probe); err != nil {
+				return LoginProbe{}, err
+			}
+			return probe, nil
+		}
+	}
 	attestationID, err := s.consumeAcceptanceTx(ctx, tx, token, binding, AcceptancePurposeLoginProbe)
 	if err != nil {
 		return LoginProbe{}, err
@@ -276,10 +296,24 @@ func (s *SQLNativeAcceptanceService) RecordLoginProbe(ctx context.Context, token
 	`, id, binding.UserID, string(provider), attestationID, binding.BuildID, binding.Platform, binding.DeviceIDHash, verifiedAt); err != nil {
 		return LoginProbe{}, err
 	}
+	probe := LoginProbe{ID: id, Binding: binding, Provider: provider, Result: LoginProbePass, VerifiedAt: verifiedAt}
+	if hasIdempotency {
+		responseBody, err := httpx.MarshalEnvelope(probe, httpx.RequestID(ctx))
+		if err != nil {
+			return LoginProbe{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusCreated,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return LoginProbe{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return LoginProbe{}, err
 	}
-	return LoginProbe{ID: id, Binding: binding, Provider: provider, Result: LoginProbePass, VerifiedAt: verifiedAt}, nil
+	return probe, nil
 }
 
 func (s *SQLNativeAcceptanceService) VerifyLoginProbe(ctx context.Context, id uuid.UUID, binding nativeattestation.Binding) (LoginProbe, error) {
@@ -326,6 +360,26 @@ func (s *SQLNativeAcceptanceService) RecordFlowStep(ctx context.Context, token s
 		return FlowStepReceipt{}, err
 	}
 	defer tx.Rollback(ctx)
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return FlowStepReceipt{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return FlowStepReceipt{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return FlowStepReceipt{}, err
+			}
+			var receipt FlowStepReceipt
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &receipt); err != nil {
+				return FlowStepReceipt{}, err
+			}
+			return receipt, nil
+		}
+	}
 	attestationID, err := s.consumeAcceptanceTx(ctx, tx, token, binding, purpose)
 	if err != nil {
 		return FlowStepReceipt{}, err
@@ -356,10 +410,24 @@ func (s *SQLNativeAcceptanceService) RecordFlowStep(ctx context.Context, token s
 		binding.BuildID, binding.Platform, binding.DeviceIDHash, verifiedAt); err != nil {
 		return FlowStepReceipt{}, err
 	}
+	receipt := FlowStepReceipt{ID: id, Binding: binding, OrderID: orderID, Step: step, VerifiedAt: verifiedAt}
+	if hasIdempotency {
+		responseBody, err := httpx.MarshalEnvelope(receipt, httpx.RequestID(ctx))
+		if err != nil {
+			return FlowStepReceipt{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusCreated,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return FlowStepReceipt{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return FlowStepReceipt{}, err
 	}
-	return FlowStepReceipt{ID: id, Binding: binding, OrderID: orderID, Step: step, VerifiedAt: verifiedAt}, nil
+	return receipt, nil
 }
 
 func (s *SQLNativeAcceptanceService) VerifyFlowStep(ctx context.Context, id uuid.UUID, binding nativeattestation.Binding) (FlowStepReceipt, error) {
