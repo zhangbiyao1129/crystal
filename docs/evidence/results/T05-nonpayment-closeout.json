@@ -1,11 +1,11 @@
 {
   "phase": "T05",
   "status": "verified_nonpayment",
-  "tested_commit": "84322f0bef38871fa30d4d21a1b93a8071b4654a",
+  "tested_commit": "f8653ab771b9d52c44c3e4e770b4ee47ab0c5d40",
   "environment": {
     "host": "zhang-ThinkPad-T480",
     "go": "go1.24.1",
-    "isolated_directory": "/root/aura-m4-closeout-84322f0bef38-1784389903",
+    "isolated_directory": "/root/aura-m4-closeout-f8653ab771b9-1784391069",
     "cleanup": {
       "containers": 0,
       "directory_removed": true

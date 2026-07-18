@@ -15,15 +15,15 @@
 - 创建：`backend/tests/integration/m4_sql_closeout_test.go`
   - 覆盖 SQL checkout 事务与幂等、库存预占/过期释放、履约发货、原生证明 SQL 生命周期、Webhook SQL 幂等与退款 SQL 状态推进。
 - 创建：`docs/evidence/U017.md`、`docs/evidence/U017A.md`、`docs/evidence/U018.md`、`docs/evidence/U019.md`、`docs/evidence/U020.md`、`docs/evidence/U021.md`
-  - 记录每个 execution unit 的 Red/Green、ThinkPad 命令、退出码、代码提交和未执行 provider 边界。
+- 记录每个 execution unit 的覆盖范围、ThinkPad 命令、退出码、代码提交和未执行 provider 边界；不补写缺失的历史 Red/Green/reviewer 链。
 - 创建：`docs/evidence/results/T05-nonpayment-closeout.json`
   - 记录本轮机器可读的非支付测试结果、验证 commit、环境、图谱索引和清理结果；不伪造 execution unit 的历史 Red/Green/reviewer 链。
 - 修改：`docs/evidence/T05.md`
   - 将旧的开发中状态替换为非支付收口结果，并保留真实支付未执行说明。
 - 修改：`docs/superpowers/execution-units.yaml`
   - 只把已有实现且有新证据的 U017-U021 更新为与事实一致的状态和提交锚点。
-- 修改：`docs/superpowers/agent-execution-manifest.yaml`
-  - 更新 T05 状态与非支付 evidence 映射；不移除 provider/device 未执行门禁。
+- 不修改：`docs/superpowers/agent-execution-manifest.yaml`
+  - T05 继续保持 `active`，不移除 provider/device 未执行门禁；本轮只更新 execution units 的真实工作状态和 T05 汇总证据。
 - 修改：`docs/superpowers/milestones.md`
   - 更新 M4 进度、最近验证和进入 M5 前仍需外部支付/原生资源的事项。
 - 创建：`docs/superpowers/specs/2026-07-18-m4-nonpayment-closeout-design.md`
@@ -210,23 +210,23 @@ git commit -m "test(M4): 覆盖支付事件与退款 SQL 状态机"
 
 **文件：**
 - 创建：`docs/evidence/U017.md`、`docs/evidence/U017A.md`、`docs/evidence/U018.md`、`docs/evidence/U019.md`、`docs/evidence/U020.md`、`docs/evidence/U021.md`
-- 创建：`docs/evidence/results/U017.json`、`docs/evidence/results/U017A.json`、`docs/evidence/results/U018.json`、`docs/evidence/results/U019.json`、`docs/evidence/results/U020.json`、`docs/evidence/results/U021.json`
+- 创建：`docs/evidence/results/T05-nonpayment-closeout.json`
 - 修改：`docs/evidence/T05.md`
 - 修改：`docs/superpowers/execution-units.yaml`
-- 修改：`docs/superpowers/agent-execution-manifest.yaml`
+- 不修改：`docs/superpowers/agent-execution-manifest.yaml`
 - 修改：`docs/superpowers/milestones.md`
 
 - [x] **步骤 1：先记录当前测试提交和待验证命令**
 
-每份 U017-U021 证据都写明：
+每份 U017-U021 叙述性证据都写明：
 
-- `implementation_commit` 为已有生产实现提交；
-- 新 SQL 集成测试提交；
-- ThinkPad 验证 commit；
+- 当前验证提交；
 - 定向、Race、Vet、全仓测试命令；
 - 退出码和隔离容器清理结果；
 - 对应的非支付断言；
 - `provider_not_run` / `device_not_run` 项。
+
+机器可读结果统一写入 `docs/evidence/results/T05-nonpayment-closeout.json`。由于本轮没有历史 Red、Green 和独立 reviewer 提交链，不伪造 execution unit 的形式化 completion attestation。
 
 - [x] **步骤 2：运行文档和 YAML 结构校验**
 
@@ -240,7 +240,7 @@ ruby docs/superpowers/scripts/validate-yaml-unique-keys.rb docs/superpowers/agen
 - [x] **步骤 3：提交证据与台账**
 
 ```bash
-git add docs/evidence docs/superpowers/execution-units.yaml docs/superpowers/agent-execution-manifest.yaml docs/superpowers/milestones.md
+git add docs/evidence docs/superpowers/execution-units.yaml docs/superpowers/milestones.md
 git commit -m "docs(M4): 补齐非支付验证证据台账"
 ```
 
