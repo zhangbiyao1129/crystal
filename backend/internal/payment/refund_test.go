@@ -69,3 +69,13 @@ func TestRefundProviderRetryIsIdempotent(t *testing.T) {
 		t.Fatalf("provider keys = %v, want same key", key)
 	}
 }
+
+func TestSQLRefundReconciliationWithoutProviderIsNoop(t *testing.T) {
+	processed, err := RunSQLRefundReconciliationOnce(context.Background(), nil, nil)
+	if err != nil {
+		t.Fatalf("reconciliation without provider: %v", err)
+	}
+	if processed != 0 {
+		t.Fatalf("processed = %d, want 0 without provider", processed)
+	}
+}

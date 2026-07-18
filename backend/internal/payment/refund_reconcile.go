@@ -31,6 +31,17 @@ const (
 	ProviderUnknown   = "unknown"
 )
 
+type RefundProviderResult struct {
+	Status                       string
+	StripeRefundID               string
+	StripeTaxRefundTransactionID string
+	ErrorCode                    string
+}
+
+type RefundReconciliationProvider interface {
+	ReconcileRefund(context.Context, string, int64) (RefundProviderResult, error)
+}
+
 type RefundOrder struct {
 	ID               string
 	Status           string
@@ -342,4 +353,165 @@ func (s *SQLRefundService) Retry(ctx context.Context, refundID, actorRole string
 		return ErrRefundInvalidState
 	}
 	return nil
+}
+
+func RunSQLRefundReconciliationOnce(ctx context.Context, pool *pgxpool.Pool, provider RefundReconciliationProvider) (int, error) {
+	if provider == nil {
+		return 0, nil
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx, `
+		SELECT id, amount_cents, provider_idempotency_key
+		FROM refunds
+		WHERE status = 'submitted'
+		ORDER BY id
+		FOR UPDATE SKIP LOCKED
+	`)
+	if err != nil {
+		return 0, err
+	}
+	type submittedRefund struct {
+		id          int64
+		amountCents int64
+		providerKey string
+	}
+	refunds := make([]submittedRefund, 0)
+	for rows.Next() {
+		var refund submittedRefund
+		if err := rows.Scan(&refund.id, &refund.amountCents, &refund.providerKey); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		refunds = append(refunds, refund)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+
+	processed := 0
+	for _, refund := range refunds {
+		result, err := provider.ReconcileRefund(ctx, refund.providerKey, refund.amountCents)
+		if err != nil || result.Status == ProviderUnknown {
+			continue
+		}
+		if err := applySQLRefundProviderResult(ctx, pool, refund.id, result); err != nil {
+			return processed, err
+		}
+		processed++
+	}
+	return processed, nil
+}
+
+func applySQLRefundProviderResult(ctx context.Context, pool *pgxpool.Pool, refundID int64, result RefundProviderResult) error {
+	if result.Status != ProviderSucceeded && result.Status != ProviderFailed {
+		return nil
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var orderID int64
+	var status string
+	var restoreInventory bool
+	if err := tx.QueryRow(ctx, `
+		SELECT order_id, status::text, restore_inventory
+		FROM refunds
+		WHERE id = $1
+		FOR UPDATE
+	`, refundID).Scan(&orderID, &status, &restoreInventory); err != nil {
+		return err
+	}
+	if status != RefundSubmitted {
+		return tx.Commit(ctx)
+	}
+
+	if result.Status == ProviderFailed {
+		_, err = tx.Exec(ctx, `
+			UPDATE refunds
+			SET status = 'failed',
+			    last_provider_error_code = NULLIF($2, ''),
+			    updated_at = now()
+			WHERE id = $1 AND status = 'submitted'
+		`, refundID, result.ErrorCode)
+		if err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE refunds
+		SET status = 'succeeded',
+		    stripe_refund_id = NULLIF($2, ''),
+		    stripe_tax_refund_transaction_id = NULLIF($3, ''),
+		    updated_at = now()
+		WHERE id = $1 AND status = 'submitted'
+	`, refundID, result.StripeRefundID, result.StripeTaxRefundTransactionID)
+	if err != nil {
+		return err
+	}
+	if restoreInventory {
+		rows, err := tx.Query(ctx, `
+			SELECT stone_id, quantity
+			FROM order_items
+			WHERE order_id = $1 AND inventory_mode = 'finite'
+			FOR UPDATE
+		`, orderID)
+		if err != nil {
+			return err
+		}
+		type orderItem struct {
+			stoneID  int64
+			quantity int
+		}
+		items := make([]orderItem, 0)
+		for rows.Next() {
+			var item orderItem
+			if err := rows.Scan(&item.stoneID, &item.quantity); err != nil {
+				rows.Close()
+				return err
+			}
+			items = append(items, item)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, item := range items {
+			if _, err := tx.Exec(ctx, `
+				UPDATE inventory
+				SET on_hand = on_hand + $2, version = version + 1
+				WHERE stone_id = $1
+			`, item.stoneID, item.quantity); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE orders
+		SET status = 'refunded', updated_at = now()
+		WHERE id = $1 AND status IN ('paid', 'in_production', 'shipped', 'delivered')
+	`, orderID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO outbox_jobs (topic, payload)
+		VALUES ('refund.succeeded', jsonb_build_object('refund_id', $1))
+	`, refundID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
