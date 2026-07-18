@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ type authEnv struct {
 	t         *testing.T
 	network   string
 	container string
+	inNetwork bool
 	pool      *pgxpool.Pool
 	key       *rsa.PrivateKey
 }
@@ -43,6 +45,7 @@ func newAuthEnv(t *testing.T) *authEnv {
 
 	if out, err := authRun("docker", "run", "-d", "--rm", "--name", container,
 		"--network", network,
+		"-p", "127.0.0.1::5432",
 		"-e", "POSTGRES_DB=aura", "-e", "POSTGRES_USER=aura", "-e", "POSTGRES_PASSWORD=aura",
 		"postgres:16.13-alpine3.23"); err != nil {
 		t.Fatalf("start postgres: %v: %s", err, out)
@@ -50,15 +53,17 @@ func newAuthEnv(t *testing.T) *authEnv {
 	t.Cleanup(func() { _, _ = authRun("docker", "rm", "-f", container) })
 
 	// 把当前容器接入同一网络（若在容器内运行）。
+	inNetwork := false
 	if self, err := os.Hostname(); err == nil {
 		if out, err := authRun("docker", "network", "connect", network, self); err != nil {
 			t.Logf("network connect self (%s) note: %v: %s", self, err, out)
 		} else {
+			inNetwork = true
 			t.Cleanup(func() { _, _ = authRun("docker", "network", "disconnect", network, self) })
 		}
 	}
 
-	e := &authEnv{t: t, network: network, container: container}
+	e := &authEnv{t: t, network: network, container: container, inNetwork: inNetwork}
 	e.waitReady()
 	e.applyIdentityMigration()
 	e.connectPool()
@@ -95,7 +100,22 @@ func (e *authEnv) applyIdentityMigration() {
 }
 
 func (e *authEnv) connectPool() {
-	dsn := fmt.Sprintf("postgres://aura:aura@%s:5432/aura", e.container)
+	host := e.container
+	port := "5432"
+	if !e.inNetwork {
+		out, err := authRun("docker", "port", e.container, "5432/tcp")
+		if err != nil {
+			e.t.Fatalf("resolve postgres host port: %v: %s", err, out)
+		}
+		mapped := strings.TrimSpace(string(out))
+		if index := strings.LastIndex(mapped, ":"); index >= 0 {
+			host = mapped[:index]
+			port = mapped[index+1:]
+		} else {
+			e.t.Fatalf("unexpected postgres port mapping: %q", mapped)
+		}
+	}
+	dsn := fmt.Sprintf("postgres://aura:aura@%s:%s/aura", host, port)
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		pool, err := pgxpool.New(context.Background(), dsn)
@@ -192,4 +212,3 @@ func TestConcurrentFirstLogin(t *testing.T) {
 func authRun(name string, args ...string) ([]byte, error) {
 	return exec.Command(name, args...).CombinedOutput()
 }
-
