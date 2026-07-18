@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var (
@@ -39,6 +42,7 @@ type RefundOrder struct {
 type RefundRequest struct {
 	ActorRole           string
 	OrderID             string
+	Reason              string
 	AmountCents         int64
 	AmountSet           bool
 	RestoreInventory    bool
@@ -72,6 +76,11 @@ type RefundService struct {
 	taxTransactions   map[string]int
 	providerKeys      map[string][]string
 	nextID            int
+}
+
+type RefundOperations interface {
+	CreateRefund(context.Context, RefundRequest) (Refund, error)
+	Retry(context.Context, string, string) error
 }
 
 func NewRefundService() *RefundService {
@@ -249,4 +258,88 @@ func (s *RefundService) ProviderKeys(refundID string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.providerKeys[refundID]...)
+}
+
+type SQLRefundService struct {
+	pool *pgxpool.Pool
+}
+
+func NewSQLRefundService(pool *pgxpool.Pool) *SQLRefundService {
+	return &SQLRefundService{pool: pool}
+}
+
+func (s *SQLRefundService) CreateRefund(ctx context.Context, request RefundRequest) (Refund, error) {
+	if request.ActorRole != "admin" {
+		return Refund{}, ErrRefundForbidden
+	}
+	if !request.RestoreInventorySet || request.Reason == "" {
+		return Refund{}, ErrRefundPolicyRequired
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Refund{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var orderID int64
+	var status string
+	var total int64
+	if err := tx.QueryRow(ctx, `
+		SELECT id, status::text, total_cents
+		FROM orders
+		WHERE public_id = $1
+		FOR UPDATE
+	`, request.OrderID).Scan(&orderID, &status, &total); err != nil {
+		return Refund{}, ErrRefundInvalidState
+	}
+	switch status {
+	case "paid", "in_production", "shipped", "delivered":
+	default:
+		return Refund{}, ErrRefundInvalidState
+	}
+	if request.AmountSet && request.AmountCents != total {
+		return Refund{}, ErrRefundNotFull
+	}
+	refundID, err := uuid.NewV7()
+	if err != nil {
+		return Refund{}, err
+	}
+	providerKey := "refund:" + request.OrderID
+	var refund Refund
+	err = tx.QueryRow(ctx, `
+		INSERT INTO refunds (
+			public_id, order_id, amount_cents, restore_inventory, reason,
+			provider_idempotency_key, status
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, 'submitted')
+		RETURNING public_id, amount_cents, restore_inventory, status, provider_idempotency_key
+	`, refundID, orderID, total, request.RestoreInventory, request.Reason, providerKey).Scan(
+		&refund.ID, &refund.AmountCents, &refund.RestoreInventory, &refund.Status, &refund.ProviderIdempotencyKey,
+	)
+	if err != nil {
+		return Refund{}, err
+	}
+	refund.OrderID = request.OrderID
+	if err := tx.Commit(ctx); err != nil {
+		return Refund{}, err
+	}
+	return refund, nil
+}
+
+func (s *SQLRefundService) Retry(ctx context.Context, refundID, actorRole string) error {
+	if actorRole != "admin" {
+		return ErrRefundForbidden
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE refunds
+		SET status = 'submitted', updated_at = now()
+		WHERE public_id = $1 AND status = 'failed'
+	`, refundID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrRefundInvalidState
+	}
+	return nil
 }

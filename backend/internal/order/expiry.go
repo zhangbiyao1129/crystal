@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -158,6 +160,101 @@ func (w *ExpiryWorker) Run(ctx context.Context) error {
 			return ctx.Err()
 		case <-ticker.C:
 			w.service.RunExpiryOnce(ctx)
+		}
+	}
+}
+
+func RunSQLExpiryOnce(ctx context.Context, pool *pgxpool.Pool) (int, error) {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx, `
+		SELECT ir.id, ir.order_id, ir.stone_id, ir.quantity
+		FROM inventory_reservations ir
+		JOIN orders o ON o.id = ir.order_id
+		WHERE ir.status = 'active'
+		  AND ir.expires_at <= now()
+		  AND o.status = 'pending_payment'
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM payment_attempts pa
+			WHERE pa.order_id = o.id AND pa.status = 'failed'
+		  )
+		FOR UPDATE OF ir, o SKIP LOCKED
+	`)
+	if err != nil {
+		return 0, err
+	}
+	type expiredReservation struct {
+		id       int64
+		orderID  int64
+		stoneID  int64
+		quantity int
+	}
+	expired := make([]expiredReservation, 0)
+	for rows.Next() {
+		var item expiredReservation
+		if err := rows.Scan(&item.id, &item.orderID, &item.stoneID, &item.quantity); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		expired = append(expired, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	for _, item := range expired {
+		if _, err := tx.Exec(ctx, `
+			UPDATE inventory
+			SET reserved = reserved - $2, version = version + 1
+			WHERE stone_id = $1 AND reserved >= $2
+		`, item.stoneID, item.quantity); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE inventory_reservations
+			SET status = 'expired', released_at = now()
+			WHERE id = $1 AND status = 'active'
+		`, item.id); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE orders
+			SET status = 'cancelled', updated_at = now()
+			WHERE id = $1 AND status = 'pending_payment'
+		`, item.orderID); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return len(expired), nil
+}
+
+func RunSQLExpiryLoop(ctx context.Context, pool *pgxpool.Pool, interval time.Duration) error {
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	if _, err := RunSQLExpiryOnce(ctx, pool); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if _, err := RunSQLExpiryOnce(ctx, pool); err != nil {
+				return err
+			}
 		}
 	}
 }

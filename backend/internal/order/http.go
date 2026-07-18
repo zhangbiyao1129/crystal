@@ -14,14 +14,14 @@ import (
 
 type Handler struct {
 	addresses *ShippingAddressService
-	checkout  *CheckoutService
+	checkout  CheckoutOperations
 }
 
 func NewHandler(addresses *ShippingAddressService) *Handler {
 	return &Handler{addresses: addresses}
 }
 
-func NewCheckoutHandler(addresses *ShippingAddressService, checkout *CheckoutService) *Handler {
+func NewCheckoutHandler(addresses *ShippingAddressService, checkout CheckoutOperations) *Handler {
 	return &Handler{addresses: addresses, checkout: checkout}
 }
 
@@ -32,7 +32,7 @@ func Routes(addresses *ShippingAddressService) httpx.RouterOption {
 	}
 }
 
-func CheckoutRoutes(addresses *ShippingAddressService, checkout *CheckoutService) httpx.RouterOption {
+func CheckoutRoutes(addresses *ShippingAddressService, checkout CheckoutOperations) httpx.RouterOption {
 	handler := NewCheckoutHandler(addresses, checkout)
 	return func(router *chi.Mux) {
 		router.Put("/checkout/shipping-address", handler.SaveShippingAddress)
@@ -163,6 +163,8 @@ func writeCheckoutError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteErrorCode(w, r, http.StatusForbidden, "FORBIDDEN", "native association rejected")
 	case errors.Is(err, ErrQuoteExpired):
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "QUOTE_EXPIRED", "checkout quote expired")
+	case errors.Is(err, ErrPaymentProviderUnavailable):
+		httpx.WriteErrorCode(w, r, http.StatusServiceUnavailable, "TAX_UNAVAILABLE", "payment provider unavailable")
 	default:
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid checkout request")
 	}

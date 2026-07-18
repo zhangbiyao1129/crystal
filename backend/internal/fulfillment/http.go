@@ -5,18 +5,19 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/zhangxiuzi/crystal/backend/internal/auth"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 type Handler struct {
-	service *Service
+	service Operations
 }
 
-func NewHandler(service *Service) *Handler {
+func NewHandler(service Operations) *Handler {
 	return &Handler{service: service}
 }
 
-func Routes(service *Service) httpx.RouterOption {
+func Routes(service Operations) httpx.RouterOption {
 	handler := NewHandler(service)
 	return func(router *chi.Mux) {
 		router.Post("/admin/orders/{id}/shipments", handler.CreateShipment)
@@ -24,6 +25,11 @@ func Routes(service *Service) httpx.RouterOption {
 }
 
 func (h *Handler) CreateShipment(w http.ResponseWriter, r *http.Request) {
+	user, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
 	var input struct {
 		Carrier        string `json:"carrier"`
 		TrackingNumber string `json:"tracking_number"`
@@ -32,7 +38,7 @@ func (h *Handler) CreateShipment(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid shipment")
 		return
 	}
-	shipment, err := h.service.CreateShipment(r.Context(), Actor{Role: RoleAdmin}, chi.URLParam(r, "id"), input.Carrier, input.TrackingNumber)
+	shipment, err := h.service.CreateShipment(r.Context(), Actor{UserID: user.ID, Role: Role(user.Role)}, chi.URLParam(r, "id"), input.Carrier, input.TrackingNumber)
 	if err != nil {
 		httpx.WriteErrorCode(w, r, http.StatusConflict, "INVALID_STATE", "shipment unavailable")
 		return

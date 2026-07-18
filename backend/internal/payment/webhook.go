@@ -1,8 +1,13 @@
 package payment
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"sync"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var ErrUnknownOrder = errors.New("unknown order")
@@ -119,6 +124,10 @@ func (s *WebhookService) Handle(event Event) error {
 	return nil
 }
 
+func (s *WebhookService) Process(_ context.Context, event Event) error {
+	return s.Handle(event)
+}
+
 func (s *WebhookService) handleSucceeded(state *OrderState) {
 	switch state.Status {
 	case OrderPendingPayment:
@@ -150,4 +159,219 @@ func (s *WebhookService) EventCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.processedEvents)
+}
+
+type SQLWebhookService struct {
+	pool *pgxpool.Pool
+}
+
+func NewSQLWebhookService(pool *pgxpool.Pool) *SQLWebhookService {
+	return &SQLWebhookService{pool: pool}
+}
+
+func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var eventID int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO webhook_events (provider, provider_event_id, payload)
+		VALUES ('stripe', $1, $2)
+		ON CONFLICT (provider, provider_event_id) DO NOTHING
+		RETURNING id
+	`, event.ID, payload).Scan(&eventID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	var paymentAttemptID, orderID int64
+	var paymentStatus, orderStatus string
+	err = tx.QueryRow(ctx, `
+		SELECT pa.id, pa.order_id, pa.status::text, o.status::text
+		FROM payment_attempts pa
+		JOIN orders o ON o.id = pa.order_id
+		WHERE pa.stripe_payment_intent_id = $1
+		FOR UPDATE OF pa, o
+	`, event.PaymentIntentID).Scan(&paymentAttemptID, &orderID, &paymentStatus, &orderStatus)
+	if err != nil {
+		return err
+	}
+
+	switch event.Type {
+	case EventSucceeded:
+		if orderStatus == string(OrderCancelled) {
+			if _, err := tx.Exec(ctx, `
+				UPDATE payment_attempts
+				SET status = 'succeeded_after_cancellation', updated_at = now()
+				WHERE id = $1
+			`, paymentAttemptID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO outbox_jobs (topic, payload)
+				VALUES ('payment.late_success.refund', $1)
+			`, payload); err != nil {
+				return err
+			}
+		} else if orderStatus == string(OrderPendingPayment) {
+			if err := consumeSQLReservations(ctx, tx, orderID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE payment_attempts
+				SET status = 'succeeded', updated_at = now()
+				WHERE id = $1
+			`, paymentAttemptID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE orders
+				SET status = 'paid', updated_at = now()
+				WHERE id = $1 AND status = 'pending_payment'
+			`, orderID); err != nil {
+				return err
+			}
+		}
+	case EventFailed:
+		if orderStatus == string(OrderPendingPayment) {
+			if _, err := tx.Exec(ctx, `
+				UPDATE payment_attempts
+				SET status = 'failed', updated_at = now()
+				WHERE id = $1
+			`, paymentAttemptID); err != nil {
+				return err
+			}
+		}
+	case EventCanceled:
+		if orderStatus == string(OrderPendingPayment) {
+			if err := releaseSQLReservations(ctx, tx, orderID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE payment_attempts
+				SET status = 'cancelled', updated_at = now()
+				WHERE id = $1
+			`, paymentAttemptID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE orders
+				SET status = 'cancelled', updated_at = now()
+				WHERE id = $1 AND status = 'pending_payment'
+			`, orderID); err != nil {
+				return err
+			}
+		}
+	default:
+		return errors.New("unsupported webhook event")
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE webhook_events SET processed_at = now() WHERE id = $1`, eventID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func consumeSQLReservations(ctx context.Context, tx pgx.Tx, orderID int64) error {
+	rows, err := tx.Query(ctx, `
+		SELECT stone_id, quantity
+		FROM inventory_reservations
+		WHERE order_id = $1 AND status = 'active'
+		FOR UPDATE
+	`, orderID)
+	if err != nil {
+		return err
+	}
+	type reservation struct {
+		stoneID  int64
+		quantity int
+	}
+	reservations := make([]reservation, 0)
+	for rows.Next() {
+		var item reservation
+		if err := rows.Scan(&item.stoneID, &item.quantity); err != nil {
+			rows.Close()
+			return err
+		}
+		reservations = append(reservations, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range reservations {
+		if _, err := tx.Exec(ctx, `
+			UPDATE inventory
+			SET on_hand = on_hand - $2, reserved = reserved - $2, version = version + 1
+			WHERE stone_id = $1 AND on_hand >= $2 AND reserved >= $2
+		`, item.stoneID, item.quantity); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE inventory_reservations
+			SET status = 'consumed'
+			WHERE order_id = $1 AND stone_id = $2 AND status = 'active'
+		`, orderID, item.stoneID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func releaseSQLReservations(ctx context.Context, tx pgx.Tx, orderID int64) error {
+	rows, err := tx.Query(ctx, `
+		SELECT stone_id, quantity
+		FROM inventory_reservations
+		WHERE order_id = $1 AND status = 'active'
+		FOR UPDATE
+	`, orderID)
+	if err != nil {
+		return err
+	}
+	type reservation struct {
+		stoneID  int64
+		quantity int
+	}
+	reservations := make([]reservation, 0)
+	for rows.Next() {
+		var item reservation
+		if err := rows.Scan(&item.stoneID, &item.quantity); err != nil {
+			rows.Close()
+			return err
+		}
+		reservations = append(reservations, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range reservations {
+		if _, err := tx.Exec(ctx, `
+			UPDATE inventory
+			SET reserved = reserved - $2, version = version + 1
+			WHERE stone_id = $1 AND reserved >= $2
+		`, item.stoneID, item.quantity); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE inventory_reservations
+			SET status = 'released', released_at = now()
+			WHERE order_id = $1 AND stone_id = $2 AND status = 'active'
+		`, orderID, item.stoneID); err != nil {
+			return err
+		}
+	}
+	return nil
 }

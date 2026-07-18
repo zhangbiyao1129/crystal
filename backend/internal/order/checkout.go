@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/providers/tax"
 )
 
@@ -22,6 +24,7 @@ var (
 	ErrQuoteMismatch              = errors.New("checkout quote mismatch")
 	ErrQuoteExpired               = errors.New("checkout quote expired")
 	ErrNativeAssociationForbidden = errors.New("native association forbidden")
+	ErrPaymentProviderUnavailable = errors.New("payment provider unavailable")
 )
 
 type CheckoutItem struct {
@@ -117,6 +120,11 @@ type Order struct {
 
 type PaymentIntentProvider interface {
 	Create(context.Context, string, int64) (PaymentIntentResult, error)
+}
+
+type CheckoutOperations interface {
+	RepriceCheckout(context.Context, CheckoutQuoteRequest) (CheckoutQuote, error)
+	CreatePaymentIntent(context.Context, PaymentIntentRequest) (PaymentIntentResponse, error)
 }
 
 type CheckoutService struct {
@@ -392,4 +400,199 @@ func copyNativeAssociation(value *NativeAssociation) *NativeAssociation {
 	}
 	copy := *value
 	return &copy
+}
+
+type SQLCheckoutService struct {
+	pool            *pgxpool.Pool
+	taxProvider     tax.Provider
+	paymentProvider PaymentIntentProvider
+	now             func() time.Time
+	shippingCents   int64
+}
+
+func NewSQLCheckoutService(pool *pgxpool.Pool, taxProvider tax.Provider, paymentProvider PaymentIntentProvider, now func() time.Time) *SQLCheckoutService {
+	if now == nil {
+		now = time.Now
+	}
+	return &SQLCheckoutService{
+		pool: pool, taxProvider: taxProvider, paymentProvider: paymentProvider,
+		now: now, shippingCents: 500,
+	}
+}
+
+func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request CheckoutQuoteRequest) (CheckoutQuote, error) {
+	if request.IdempotencyKey == "" {
+		return CheckoutQuote{}, fmt.Errorf("%w: idempotency key is required", ErrIdempotencyConflict)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return CheckoutQuote{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var replayHash []byte
+	var replayStatus int
+	var replayBody []byte
+	err = tx.QueryRow(ctx, `
+		SELECT request_hash, response_status, response_body
+		FROM idempotency_records
+		WHERE user_id = $1 AND route = '/checkout/quote' AND idempotency_key = $2
+	`, request.UserID, request.IdempotencyKey).Scan(&replayHash, &replayStatus, &replayBody)
+	if err == nil {
+		if hex.EncodeToString(replayHash) != requestHash(request) {
+			return CheckoutQuote{}, ErrIdempotencyConflict
+		}
+		var quote CheckoutQuote
+		if err := json.Unmarshal(replayBody, &quote); err != nil {
+			return CheckoutQuote{}, err
+		}
+		return quote, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return CheckoutQuote{}, err
+	}
+
+	var cartPublicID uuid.UUID
+	rows, err := tx.Query(ctx, `
+		SELECT c.public_id, q.public_id, q.item_snapshot
+		FROM carts c
+		JOIN cart_items ci ON ci.cart_id = c.id
+		JOIN quotes q ON q.id = ci.quote_id
+		WHERE c.public_id = $1
+		  AND c.user_id = $2
+		  AND q.kind = 'design'
+		  AND q.expires_at > now()
+		ORDER BY ci.id
+	`, request.CartID, request.UserID)
+	if err != nil {
+		return CheckoutQuote{}, err
+	}
+	items := make([]CheckoutItem, 0)
+	sourceQuoteIDs := make([]uuid.UUID, 0)
+	for rows.Next() {
+		var sourceID uuid.UUID
+		var snapshot []byte
+		if err := rows.Scan(&cartPublicID, &sourceID, &snapshot); err != nil {
+			rows.Close()
+			return CheckoutQuote{}, err
+		}
+		var lines []struct {
+			StoneID        uuid.UUID `json:"stone_id"`
+			BeadCount      int       `json:"bead_count"`
+			UnitPriceCents int64     `json:"unit_price_cents"`
+		}
+		if err := json.Unmarshal(snapshot, &lines); err != nil {
+			rows.Close()
+			return CheckoutQuote{}, err
+		}
+		sourceQuoteIDs = append(sourceQuoteIDs, sourceID)
+		for _, line := range lines {
+			var stoneID int64
+			var mode string
+			if err := tx.QueryRow(ctx, `
+				SELECT id, inventory_mode::text FROM stones WHERE public_id = $1 AND active
+			`, line.StoneID).Scan(&stoneID, &mode); err != nil {
+				rows.Close()
+				return CheckoutQuote{}, err
+			}
+			items = append(items, CheckoutItem{
+				StoneID: stoneID, Quantity: line.BeadCount,
+				UnitPriceCents: line.UnitPriceCents, Mode: InventoryMode(mode),
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return CheckoutQuote{}, err
+	}
+	rows.Close()
+	if cartPublicID == uuid.Nil || len(items) == 0 {
+		return CheckoutQuote{}, ErrCartEmpty
+	}
+
+	var address ShippingAddress
+	if err := tx.QueryRow(ctx, `
+		SELECT public_id, user_id, recipient_name, line1, COALESCE(line2, ''),
+		       city, state, postal_code, country, phone, created_at, updated_at
+		FROM shipping_addresses
+		WHERE public_id = $1 AND user_id = $2
+	`, request.AddressID, request.UserID).Scan(
+		&address.PublicID, &address.UserID, &address.RecipientName, &address.Line1,
+		&address.Line2, &address.City, &address.State, &address.PostalCode,
+		&address.Country, &address.Phone, &address.CreatedAt, &address.UpdatedAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return CheckoutQuote{}, ErrAddressRequired
+		}
+		return CheckoutQuote{}, err
+	}
+
+	subtotal := int64(0)
+	for _, item := range items {
+		subtotal += int64(item.Quantity) * item.UnitPriceCents
+	}
+	taxResult, err := s.taxProvider.Calculate(ctx, tax.Request{
+		Currency: "USD", SubtotalCents: subtotal, ShippingCents: s.shippingCents,
+		AddressCountry: address.Country, AddressState: address.State, Items: toTaxItems(items),
+	})
+	if err != nil {
+		return CheckoutQuote{}, ErrTaxUnavailable
+	}
+	publicID, err := uuid.NewV7()
+	if err != nil {
+		return CheckoutQuote{}, err
+	}
+	quote := CheckoutQuote{
+		ID: publicID, UserID: request.UserID, CartID: request.CartID, AddressID: request.AddressID,
+		SourceQuoteIDs: sourceQuoteIDs, Items: items, Currency: "USD", SubtotalCents: subtotal,
+		ShippingCents: s.shippingCents, TaxCents: taxResult.TaxCents,
+		TotalCents:       subtotal + s.shippingCents + taxResult.TaxCents,
+		TaxCalculationID: taxResult.CalculationID, TaxBreakdown: copyTaxBreakdown(taxResult.Breakdown),
+		ExpiresAt: s.now().Add(30 * time.Minute),
+	}
+	itemSnapshot, err := json.Marshal(quote.Items)
+	if err != nil {
+		return CheckoutQuote{}, err
+	}
+	addressSnapshot, err := json.Marshal(address)
+	if err != nil {
+		return CheckoutQuote{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO quotes (
+			public_id, kind, cart_public_id, shipping_address_public_id,
+			cart_snapshot_hash, source_quote_public_ids, item_snapshot, address_snapshot,
+			tax_breakdown, stripe_tax_calculation_id, subtotal_cents, shipping_cents,
+			tax_cents, total_cents, expires_at
+		)
+		VALUES ($1, 'checkout', $2, $3, decode($4, 'hex'), $5, $6, $7, $8, $9,
+		        $10, $11, $12, $13, $14)
+	`, quote.ID, quote.CartID, quote.AddressID, requestHash(request), sourceQuoteIDs,
+		itemSnapshot, addressSnapshot, taxResult.Breakdown, taxResult.CalculationID,
+		quote.SubtotalCents, quote.ShippingCents, quote.TaxCents, quote.TotalCents, quote.ExpiresAt); err != nil {
+		return CheckoutQuote{}, err
+	}
+	responseBody, err := json.Marshal(quote)
+	if err != nil {
+		return CheckoutQuote{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO idempotency_records (
+			user_id, route, idempotency_key, request_hash, response_status, response_body
+		)
+		VALUES ($1, '/checkout/quote', $2, decode($3, 'hex'), 200, $4)
+	`, request.UserID, request.IdempotencyKey, requestHash(request), responseBody); err != nil {
+		return CheckoutQuote{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return CheckoutQuote{}, err
+	}
+	return quote, nil
+}
+
+func (s *SQLCheckoutService) CreatePaymentIntent(_ context.Context, _ PaymentIntentRequest) (PaymentIntentResponse, error) {
+	if s.paymentProvider == nil {
+		return PaymentIntentResponse{}, ErrPaymentProviderUnavailable
+	}
+	return PaymentIntentResponse{}, ErrPaymentProviderUnavailable
 }

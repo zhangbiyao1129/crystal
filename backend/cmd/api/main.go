@@ -17,8 +17,11 @@ import (
 	"github.com/zhangxiuzi/crystal/backend/internal/cart"
 	"github.com/zhangxiuzi/crystal/backend/internal/catalog"
 	"github.com/zhangxiuzi/crystal/backend/internal/design"
+	"github.com/zhangxiuzi/crystal/backend/internal/fulfillment"
 	"github.com/zhangxiuzi/crystal/backend/internal/order"
+	"github.com/zhangxiuzi/crystal/backend/internal/payment"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/providers/tax"
 	"github.com/zhangxiuzi/crystal/backend/internal/quote"
 )
 
@@ -80,10 +83,23 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 	quoteService := quote.NewService(quote.NewSQLRepository(pool))
 	cartService := cart.NewService(cart.NewSQLRepository(pool))
 	addressService := order.NewShippingAddressService(order.NewSQLShippingAddressRepository(pool))
+	checkoutService := order.NewSQLCheckoutService(pool, tax.StripeAdapter{}, nil, nil)
 
 	var protectedMiddleware func(http.Handler) http.Handler
 	if publicKey != nil {
 		protectedMiddleware = auth.Middleware(auth.NewVerifier(publicKey), pool)
+	}
+	extraRoutes := make([]httpx.RouterOption, 0, 3)
+	extraRoutes = append(extraRoutes,
+		fulfillment.Routes(fulfillment.NewSQLService(pool)),
+		payment.RefundRoutes(payment.NewSQLRefundService(pool)),
+	)
+	if webhookSecret := strings.TrimSpace(os.Getenv("AURA_STRIPE_WEBHOOK_SECRET")); webhookSecret != "" {
+		extraRoutes = append(extraRoutes, httpx.Mount(
+			http.MethodPost,
+			"/webhooks/stripe",
+			payment.NewWebhookHandler(payment.NewSQLWebhookService(pool), webhookSecret, nil),
+		))
 	}
 	return newM4RouterWithServicesAndMiddleware(
 		catalogService,
@@ -91,7 +107,9 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 		quoteService,
 		cartService,
 		addressService,
+		checkoutService,
 		protectedMiddleware,
+		extraRoutes...,
 	)
 }
 
@@ -136,13 +154,15 @@ func newM4RouterWithServicesAndMiddleware(
 	quoteService *quote.Service,
 	cartService *cart.Service,
 	addressService *order.ShippingAddressService,
+	checkoutService order.CheckoutOperations,
 	protectedMiddleware func(http.Handler) http.Handler,
+	extraRoutes ...httpx.RouterOption,
 ) http.Handler {
 	options := []httpx.RouterOption{catalog.Routes(catalogService)}
 	designRoutes := design.Routes(designService)
 	quoteRoutes := quote.Routes(quoteService)
 	cartRoutes := cart.Routes(cartService)
-	addressRoutes := order.Routes(addressService)
+	addressRoutes := order.CheckoutRoutes(addressService, checkoutService)
 	if protectedMiddleware != nil {
 		designRoutes = protected(designRoutes, protectedMiddleware)
 		quoteRoutes = protected(quoteRoutes, protectedMiddleware)
@@ -150,6 +170,7 @@ func newM4RouterWithServicesAndMiddleware(
 		addressRoutes = protected(addressRoutes, protectedMiddleware)
 	}
 	options = append(options, designRoutes, quoteRoutes, cartRoutes, addressRoutes)
+	options = append(options, extraRoutes...)
 	return httpx.NewRouter(options...)
 }
 
