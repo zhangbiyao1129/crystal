@@ -51,3 +51,28 @@ func TestM3RoutesAreMounted(t *testing.T) {
 		})
 	}
 }
+
+func TestM4CheckoutRoutesAreMounted(t *testing.T) {
+	catalogService := catalog.NewService(routeCatalogRepository{})
+	handler := newM4RouterWithServicesAndMiddleware(catalogService, nil, nil, nil, nil, nil, nil)
+
+	tests := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{name: "shipping address", method: http.MethodPut, path: "/checkout/shipping-address"},
+		{name: "checkout quote", method: http.MethodPost, path: "/checkout/quote"},
+		{name: "payment intent", method: http.MethodPost, path: "/checkout/payment-intent"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(test.method, test.path, nil)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want %d", response.Code, http.StatusUnauthorized)
+			}
+		})
+	}
+}
