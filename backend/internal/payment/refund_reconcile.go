@@ -142,7 +142,9 @@ func (s *RefundService) Reconcile(refundID, outcome string) error {
 	case ProviderSucceeded:
 		s.markSucceeded(refund, "")
 	case ProviderFailed:
-		refund.Status = RefundFailed
+		if refund.Status != RefundSucceeded {
+			refund.Status = RefundFailed
+		}
 	case ProviderUnknown:
 		return nil
 	default:

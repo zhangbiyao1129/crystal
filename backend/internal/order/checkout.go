@@ -252,15 +252,14 @@ func (s *CheckoutService) CreatePaymentIntent(ctx context.Context, request Payme
 	key := fmt.Sprintf("%d:/checkout/payment-intent:%s", request.UserID, request.IdempotencyKey)
 
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if previous, ok := s.paymentIdempotency[key]; ok {
-		s.mu.Unlock()
 		if previous.hash != hash {
 			return PaymentIntentResponse{}, ErrIdempotencyConflict
 		}
 		return previous.value.(PaymentIntentResponse), nil
 	}
 	quote, ok := s.quotes[request.QuoteID]
-	s.mu.Unlock()
 	if !ok || quote.UserID != request.UserID || quote.CartID != request.CartID || quote.AddressID != request.AddressID {
 		return PaymentIntentResponse{}, ErrQuoteMismatch
 	}
@@ -299,16 +298,13 @@ func (s *CheckoutService) CreatePaymentIntent(ctx context.Context, request Payme
 		CreatedAt:     s.now(),
 	}
 
-	s.mu.Lock()
 	if s.failPaymentPersistence {
 		s.failPaymentPersistence = false
-		s.mu.Unlock()
 		return PaymentIntentResponse{}, errors.New("payment persistence failed")
 	}
 	s.orders[orderID] = order
 	response := PaymentIntentResponse{OrderID: orderID, ClientSecret: providerResult.ClientSecret}
 	s.paymentIdempotency[key] = idempotencyValue{hash: hash, value: response}
-	s.mu.Unlock()
 	return response, nil
 }
 

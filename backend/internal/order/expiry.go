@@ -70,6 +70,9 @@ func (s *ExpiryService) MarkPaid(orderID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if order := s.orders[orderID]; order != nil {
+		if order.status != OrderPendingPayment {
+			return
+		}
 		order.status = OrderPaid
 		for _, record := range order.records {
 			if record.Status == ReservationActive {

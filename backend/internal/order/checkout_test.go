@@ -3,6 +3,7 @@ package order
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -125,6 +126,50 @@ func TestPaymentIntentProviderIdempotencySurvivesDatabaseFailure(t *testing.T) {
 	}
 	if len(provider.calls) != 2 || provider.calls[0] != provider.calls[1] {
 		t.Fatalf("provider keys = %v, want same stable key on retry", provider.calls)
+	}
+}
+
+func TestConcurrentPaymentIntentIdempotency(t *testing.T) {
+	service, provider, cartID, addressID := checkoutFixture(t)
+	quote, err := service.RepriceCheckout(context.Background(), CheckoutQuoteRequest{
+		UserID: 7, CartID: cartID, AddressID: addressID, IdempotencyKey: "checkout-key-000006",
+	})
+	if err != nil {
+		t.Fatalf("quote: %v", err)
+	}
+	request := PaymentIntentRequest{
+		UserID: 7, CartID: cartID, AddressID: addressID, QuoteID: quote.ID, IdempotencyKey: "payment-key-concurrent",
+	}
+	results := make(chan PaymentIntentResponse, 2)
+	errorsFound := make(chan error, 2)
+	var waitGroup sync.WaitGroup
+	for range 2 {
+		waitGroup.Add(1)
+		go func() {
+			defer waitGroup.Done()
+			response, err := service.CreatePaymentIntent(context.Background(), request)
+			results <- response
+			errorsFound <- err
+		}()
+	}
+	waitGroup.Wait()
+	close(results)
+	close(errorsFound)
+
+	var responses []PaymentIntentResponse
+	for response := range results {
+		responses = append(responses, response)
+	}
+	for err := range errorsFound {
+		if err != nil {
+			t.Fatalf("concurrent payment intent: %v", err)
+		}
+	}
+	if len(responses) != 2 || responses[0].OrderID != responses[1].OrderID {
+		t.Fatalf("responses = %+v, want same order", responses)
+	}
+	if len(provider.calls) != 1 {
+		t.Fatalf("provider calls = %d, want 1", len(provider.calls))
 	}
 }
 
