@@ -28,6 +28,7 @@ type PushDeliveryInput struct {
 	UserID            int64
 	OrderID           uuid.UUID
 	Binding           nativeattestation.Binding
+	DeviceTokenID     uuid.UUID
 	ExpoTicketID      string
 	ExpoTicketStatus  PushStatus
 	ExpoReceiptID     string
@@ -39,6 +40,7 @@ type PushDelivery struct {
 	UserID            int64
 	OrderID           uuid.UUID
 	Binding           nativeattestation.Binding
+	DeviceTokenID     uuid.UUID
 	ExpoTicketID      string
 	ExpoTicketStatus  PushStatus
 	ExpoReceiptID     string
@@ -70,7 +72,7 @@ func NewPushDeliveryService(acceptance *NativeAcceptanceService, now func() time
 func (s *PushDeliveryService) RecordDelivery(_ context.Context, input PushDeliveryInput) (PushDelivery, error) {
 	if s == nil || input.UserID <= 0 || input.UserID != input.Binding.UserID ||
 		!validAcceptanceBinding(input.Binding) || input.OrderID == uuid.Nil ||
-		input.OrderID.Version() != 7 || input.ExpoTicketID == "" ||
+		input.OrderID.Version() != 7 || input.DeviceTokenID == uuid.Nil || input.ExpoTicketID == "" ||
 		!validPushStatus(input.ExpoTicketStatus) || !validPushStatus(input.ExpoReceiptStatus) ||
 		(input.ExpoReceiptStatus == PushStatusOK && input.ExpoReceiptID == "") {
 		return PushDelivery{}, ErrPushDeliveryForbidden
@@ -84,6 +86,7 @@ func (s *PushDeliveryService) RecordDelivery(_ context.Context, input PushDelive
 		UserID:            input.UserID,
 		OrderID:           input.OrderID,
 		Binding:           input.Binding,
+		DeviceTokenID:     input.DeviceTokenID,
 		ExpoTicketID:      input.ExpoTicketID,
 		ExpoTicketStatus:  input.ExpoTicketStatus,
 		ExpoReceiptID:     input.ExpoReceiptID,
