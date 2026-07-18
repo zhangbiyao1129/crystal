@@ -104,6 +104,7 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 	pushTokenService := notification.NewSQLDeviceTokenService(pool, nil)
 	pushDeliveryService := notification.NewSQLPushDeliveryService(pool, acceptanceService, nil)
 	adminService := admin.NewSQLService(pool)
+	shippingAdminService := admin.NewSQLShippingService(pool)
 	catalogAdminService := catalog.NewSQLAdminService(pool)
 	statusService := order.NewSQLAdminStatusService(pool)
 	checkoutService.SetNativeAttestationTxConsumer(func(ctx context.Context, tx pgx.Tx, token string, association order.NativeAssociation, quoteID uuid.UUID) error {
@@ -135,6 +136,7 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 		protected(withMiddleware(notification.PushDeliveryRoutes(pushDeliveryService), idempotencyMiddleware), protectedMiddleware),
 		protected(order.OrderRoutes(order.NewSQLOrderQueryService(pool)), protectedMiddleware),
 		protected(withMiddleware(withMiddleware(admin.Routes(adminService, adminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
+		protected(withMiddleware(withMiddleware(admin.ShippingRoutes(shippingAdminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
 		protected(withMiddleware(withMiddleware(catalog.AdminRoutes(catalogAdminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
 		protected(withMiddleware(order.AdminStatusRoutes(statusService), idempotencyMiddleware), protectedMiddleware),
 	)
