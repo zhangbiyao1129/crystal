@@ -2,7 +2,9 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -94,4 +96,63 @@ func TestM5SQLAdminRoleChangeRejectsNonAdminAndInvalidRole(t *testing.T) {
 	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM audit_logs WHERE target_public_id = $1", targetPublicID); got != 0 {
 		t.Fatalf("audit rows = %d, want 0", got)
 	}
+}
+
+func TestM5SQLAuditLogReadRedactsSnapshotsAndRequiresAdmin(t *testing.T) {
+	env := newM4TestEnv(t)
+	fixture := seedM4Fixture(t, env.pool, 10)
+	targetPublicID := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abf")
+	if _, err := env.pool.Exec(context.Background(), `
+		INSERT INTO users (public_id, clerk_user_id)
+		VALUES ($1, 'm5-audit-target')
+	`, targetPublicID); err != nil {
+		t.Fatalf("seed target user: %v", err)
+	}
+	service := admin.NewSQLService(env.pool)
+	if _, err := service.ChangeRole(
+		context.Background(),
+		admin.Actor{UserID: fixture.userID, Role: "admin"},
+		targetPublicID,
+		"operator",
+		"fulfillment access",
+	); err != nil {
+		t.Fatalf("create audit row: %v", err)
+	}
+
+	logs, err := service.ListAuditLogs(
+		context.Background(),
+		admin.Actor{UserID: fixture.userID, Role: "admin"},
+		nil,
+		50,
+	)
+	if err != nil {
+		t.Fatalf("list audit logs: %v", err)
+	}
+	if len(logs.Items) != 1 || logs.Items[0].Action != "user.role_changed" {
+		t.Fatalf("audit logs = %+v, want one role change", logs)
+	}
+	body, err := json.Marshal(logs)
+	if err != nil {
+		t.Fatalf("marshal audit response: %v", err)
+	}
+	if string(body) == "" || containsAny(string(body), "before", "after", "fulfillment access") {
+		t.Fatalf("audit response exposes snapshot data: %s", body)
+	}
+	if _, err := service.ListAuditLogs(
+		context.Background(),
+		admin.Actor{UserID: fixture.userID, Role: "operator"},
+		nil,
+		50,
+	); !errors.Is(err, admin.ErrAdminRoleRequired) {
+		t.Fatalf("non-admin audit read error = %v, want ErrAdminRoleRequired", err)
+	}
+}
+
+func containsAny(value string, terms ...string) bool {
+	for _, term := range terms {
+		if strings.Contains(value, term) {
+			return true
+		}
+	}
+	return false
 }
