@@ -6,10 +6,10 @@
 
 | 项目 | 当前状态 |
 |---|---|
-| 总进度 | 5 / 33 个 execution unit 已完成 |
-| 当前里程碑 | M2：用户、数据库与认证 |
-| 当前工作 | U007：PostgreSQL identity migration 与唯一约束 |
-| 最近通过门禁 | ThinkPad 上的 manifest validator：`EXIT=0`，33 个 unit 台账校验通过 |
+| 总进度 | 12 / 33 个 execution unit 已完成 |
+| 当前里程碑 | M3：商品设计、报价与购物车 |
+| 当前工作 | 尚未开始（M2 已完成，M3 待启动）|
+| 最近通过门禁 | ThinkPad 上的 manifest validator：`EXIT=0`，manifest 9 tasks valid、33 个 unit 台账校验通过（含 T00–T03 全单元真实红绿重放）|
 | 需要负责人介入 | 暂无。U003、U026 到期时需要原生设备与外部 provider 凭据 |
 
 ## 里程碑路线图
@@ -17,37 +17,31 @@
 | 里程碑 | 你将获得的能力 | 对应 unit | 状态 |
 |---|---|---|---|
 | M1：项目可运行基础 | 可启动 API、健康检查、隔离数据库、统一错误响应 | U001、U002、U004、U005、U006 | 已完成 |
-| M2：用户、数据库与认证 | 用户数据、角色、JWT 登录和权限控制 | U007、U008、U009、U008A、U010、U011、U012 | 未开始 |
+| M2：用户、数据库与认证 | 用户数据、角色、JWT 登录和权限控制 | U007、U008、U009、U008A、U010、U011、U012 | 已完成 |
 | M3：商品设计、报价与购物车 | 商品选择、设计保存、报价快照、购物车 | U013、U014、U015、U016 | 未开始 |
 | M4：下单、库存、支付与退款 | 库存预占、下单、支付 Webhook、订单、退款和履约 | U017、U017A、U018、U019、U020、U021 | 未开始 |
 | M5：通知、存储、Worker 与后台 | 上传、Push、邮件、异步任务、管理后台与审计 | U022、U022A、U023、U024 | 未开始 |
 | M6：移动端与 Web 联调 | 原生登录、设备证明、移动端支付、Web 商城流程 | U003、U025、U026、U027 | 未开始；部分依赖外部资源 |
 | M7：生产验收与交付 | 生产 Compose、备份恢复、监控、CI、Runbook、发布门禁 | U028、U029、U030 | 未开始 |
 
-## 当前里程碑：M2 用户、数据库与认证
+## 当前里程碑：M3 商品设计、报价与购物车
 
 ### 完成后你可以做什么
 
-- 保存用户、角色和审计记录。
-- 通过 JWT 登录并自动创建本地用户。
-- 区分 customer 与 admin 权限。
-- 让后续商品、订单和后台能力基于真实数据库与统一 API 契约开发。
+- 浏览可选商品并保存自定义设计。
+- 生成带快照的报价，加入购物车结算。
 
 ### 当前进度
 
-- 已完成：0 / 7 个 unit。
-- 下一项：**U007**。
-- U007 完成条件：运行首个 PostgreSQL migration 后，重复插入相同 `clerk_user_id` 会被数据库唯一约束拒绝。
+- 已完成：0 / 4 个 unit。
+- 下一项：**U013**（商品目录规则）。
 
 ### 接下来顺序
 
-1. U007：users / roles / audit migration。
-2. U008：sqlc 查询与事务回滚。
-3. U009：商品、结算、资源与通知数据库约束。
-4. U008A：管理员、运费与初始商品 bootstrap。
-5. U010：OpenAPI 生成与 mock 回放。
-6. U011：JWT 验证与首次登录用户 upsert。
-7. U012：角色权限控制。
+1. U013：商品目录规则。
+2. U014：设计上限与持久化。
+3. U015：报价规则与快照。
+4. U016：归属校验与多报价购物车。
 
 ## 已完成能力：M1 项目可运行基础
 
@@ -69,6 +63,29 @@ execution units valid: 33 units
 ```
 
 验证会重放 U005、U006 的 Red / reviewer / Green 命令，并校验提交链、机器结果、证据、作者身份与文件白名单。
+
+## 已完成能力：M2 用户、数据库与认证
+
+### 已交付
+
+- 身份数据库 migration（users / roles / audit，UUIDv7 与唯一约束）。
+- sqlc 查询与事务回滚 helper。
+- 完整 schema 约束 migration（catalog / checkout / assets / notifications）。
+- admin / 运费 / 目录的幂等 bootstrap 命令。
+- OpenAPI 契约、固定版本生成的共享 TypeScript client 与 Prism mock 回放。
+- RS256 JWT 验证与首次登录本地用户原子 upsert。
+- customer < operator < admin 角色层级权限校验。
+
+### 最近验证
+
+ThinkPad 隔离验证环境已通过全清单门禁：
+
+```text
+manifest valid: 9 tasks
+execution units valid: 33 units
+```
+
+重放 T00–T03 全部 complete 单元的 Red / reviewer / Green（含 postgres、docker compose、openapi-generator v7.12.0、Prism 5.12.0、并发 JWT 首登），并校验提交链、机器结果、证据、作者身份与文件白名单。
 
 ## 外部资源与预计阻塞
 
