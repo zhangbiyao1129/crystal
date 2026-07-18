@@ -1,0 +1,53 @@
+{
+  "unit_id": "U023",
+  "phase": "T06",
+  "status": "verified_nonpayment",
+  "tested_commit": "ede712743b612deda6e5461c4b59494830246abf",
+  "environment": {
+    "host": "zhang-ThinkPad-T480",
+    "go": "go1.24.1 linux/amd64",
+    "isolated_directory": "/root/aura-m5-upload-sql-51b4909",
+    "cleanup": {
+      "containers": 0,
+      "directory_removed": false,
+      "reason": "retained for U024 verification"
+    }
+  },
+  "commands": [
+    {
+      "name": "targeted",
+      "command": "cd backend && go test ./internal/notification ./internal/order ./internal/payment ./internal/platform/providers/email ./cmd/worker -run 'Test(WorkerRetryAndDeadLetter|ExpiryWorkerRunsEveryMinute|RefundReconciliationWorkerRunsEveryMinute|ResendProviderWithoutTransportIsUnavailable|MaintenanceLoopsShareContext)$' -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "sql_outbox_dead_letter",
+      "command": "cd backend && go test ./tests/integration -run '^TestM5SQL(TransactionalOutbox|WorkerRetryAndDeadLetter)$' -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "go_test_all",
+      "command": "cd backend && go test ./... -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "race",
+      "command": "cd backend && go test -race ./internal/notification ./internal/order ./internal/payment ./cmd/worker -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "vet",
+      "command": "cd backend && go vet ./...",
+      "exit_code": 0
+    }
+  ],
+  "red": {
+    "red_commit": "not_separately_committed",
+    "observations": [
+      "notification worker symbols were undefined before implementation",
+      "maintenance loop coordinator symbols were undefined before implementation",
+      "Resend provider symbols were undefined before implementation"
+    ]
+  },
+  "provider_status": "provider_not_run",
+  "formal_execution_unit_attestation": "pending"
+}
