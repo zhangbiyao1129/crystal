@@ -96,10 +96,12 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 	addressService := order.NewShippingAddressService(order.NewSQLShippingAddressRepository(pool))
 	checkoutService := order.NewSQLCheckoutService(pool, tax.StripeAdapter{}, nil, nil)
 	attestationService := nativeattestation.NewSQLService(pool, platformAttestationVerifier{}, nil)
+	acceptanceService := notification.NewSQLNativeAcceptanceService(pool, platformAttestationVerifier{}, nil)
 	uploadService := notification.NewSQLUploadService(pool, storage.R2Provider{
 		PublicBaseURL: strings.TrimSpace(os.Getenv("AURA_R2_PUBLIC_BASE_URL")),
 	}, nil)
 	pushTokenService := notification.NewSQLDeviceTokenService(pool, nil)
+	pushDeliveryService := notification.NewSQLPushDeliveryService(pool, acceptanceService, nil)
 	checkoutService.SetNativeAttestationTxConsumer(func(ctx context.Context, tx pgx.Tx, token string, association order.NativeAssociation, quoteID uuid.UUID) error {
 		return attestationService.ConsumeTx(ctx, tx, token, nativeattestation.Binding{
 			UserID:       association.UserID,
@@ -118,13 +120,15 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 		httpx.NewSQLIdempotencyStore(pool),
 		authenticatedUserID,
 	)
-	extraRoutes := make([]httpx.RouterOption, 0, 8)
+	extraRoutes := make([]httpx.RouterOption, 0, 10)
 	extraRoutes = append(extraRoutes,
 		protected(withMiddleware(fulfillment.Routes(fulfillment.NewSQLService(pool)), idempotencyMiddleware), protectedMiddleware),
 		protected(payment.RefundRoutes(payment.NewSQLRefundService(pool)), protectedMiddleware),
 		protected(withMiddleware(nativeattestation.Routes(attestationService), idempotencyMiddleware), protectedMiddleware),
 		protected(withMiddleware(notification.UploadRoutes(uploadService), idempotencyMiddleware), protectedMiddleware),
 		protected(withMiddleware(notification.PushTokenRoutes(pushTokenService), idempotencyMiddleware), protectedMiddleware),
+		protected(withMiddleware(notification.NativeAcceptanceRoutes(acceptanceService), idempotencyMiddleware), protectedMiddleware),
+		protected(withMiddleware(notification.PushDeliveryRoutes(pushDeliveryService), idempotencyMiddleware), protectedMiddleware),
 		protected(order.OrderRoutes(order.NewSQLOrderQueryService(pool)), protectedMiddleware),
 	)
 	if webhookSecret := strings.TrimSpace(os.Getenv("AURA_STRIPE_WEBHOOK_SECRET")); webhookSecret != "" {
