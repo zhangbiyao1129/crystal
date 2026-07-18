@@ -34,6 +34,10 @@ func (h *Handler) IssueChallenge(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
 		return
 	}
+	if _, err := httpx.ReadIdempotencyKey(r); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
+		return
+	}
 	binding, err := bindingFromHeaders(r, user.ID)
 	if err != nil {
 		writeAttestationError(w, r, err)
@@ -55,6 +59,10 @@ func (h *Handler) Verify(w http.ResponseWriter, r *http.Request) {
 	user, ok := auth.UserFromContext(r.Context())
 	if !ok {
 		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	if _, err := httpx.ReadIdempotencyKey(r); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
 		return
 	}
 	binding, err := bindingFromHeaders(r, user.ID)

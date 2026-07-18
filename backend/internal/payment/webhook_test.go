@@ -3,6 +3,7 @@ package payment
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 func webhookFixture() *WebhookService {
@@ -116,6 +117,16 @@ func TestFailedWebhookTransactionCanRetry(t *testing.T) {
 	}
 	if state := service.OrderState("order-1"); state.Status != OrderPaid {
 		t.Fatalf("status = %s, want paid", state.Status)
+	}
+}
+
+func TestExistingWebhookEventOnlyShortCircuitsAfterProcessing(t *testing.T) {
+	if !webhookEventShouldProcess(nil) {
+		t.Fatal("unprocessed webhook event must be retriable")
+	}
+	processedAt := time.Now()
+	if webhookEventShouldProcess(&processedAt) {
+		t.Fatal("processed webhook event must short-circuit")
 	}
 }
 

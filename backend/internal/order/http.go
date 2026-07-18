@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -15,6 +16,21 @@ import (
 type Handler struct {
 	addresses *ShippingAddressService
 	checkout  CheckoutOperations
+}
+
+type checkoutQuoteResponse struct {
+	ID               uuid.UUID        `json:"id"`
+	Kind             string           `json:"kind"`
+	CheckoutQuoteID  uuid.UUID        `json:"checkout_quote_id"`
+	SourceQuoteIDs   []uuid.UUID      `json:"source_quote_ids"`
+	ExpiresAt        time.Time        `json:"expires_at"`
+	SubtotalCents    int64            `json:"subtotal_cents"`
+	ShippingCents    int64            `json:"shipping_cents"`
+	TaxCents         int64            `json:"tax_cents"`
+	TotalCents       int64            `json:"total_cents"`
+	Currency         string           `json:"currency"`
+	TaxCalculationID string           `json:"tax_calculation_id"`
+	TaxBreakdown     map[string]int64 `json:"tax_breakdown"`
 }
 
 func NewHandler(addresses *ShippingAddressService) *Handler {
@@ -47,6 +63,10 @@ func (h *Handler) SaveShippingAddress(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
 		return
 	}
+	if _, err := httpx.ReadIdempotencyKey(r); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
+		return
+	}
 
 	var input ShippingAddressInput
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -72,6 +92,11 @@ func (h *Handler) RepriceCheckout(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
 		return
 	}
+	idempotencyKey, err := httpx.ReadIdempotencyKey(r)
+	if err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
+		return
+	}
 	var input struct {
 		CartID    uuid.UUID `json:"cart_id"`
 		AddressID uuid.UUID `json:"shipping_address_id"`
@@ -84,19 +109,41 @@ func (h *Handler) RepriceCheckout(w http.ResponseWriter, r *http.Request) {
 		UserID:         user.ID,
 		CartID:         input.CartID,
 		AddressID:      input.AddressID,
-		IdempotencyKey: r.Header.Get("Idempotency-Key"),
+		IdempotencyKey: idempotencyKey,
 	})
 	if err != nil {
 		writeCheckoutError(w, r, err)
 		return
 	}
-	httpx.WriteEnvelope(w, r, http.StatusOK, quote)
+	httpx.WriteEnvelope(w, r, http.StatusOK, newCheckoutQuoteResponse(quote))
+}
+
+func newCheckoutQuoteResponse(quote CheckoutQuote) checkoutQuoteResponse {
+	return checkoutQuoteResponse{
+		ID:               quote.ID,
+		Kind:             "checkout",
+		CheckoutQuoteID:  quote.ID,
+		SourceQuoteIDs:   append([]uuid.UUID(nil), quote.SourceQuoteIDs...),
+		ExpiresAt:        quote.ExpiresAt,
+		SubtotalCents:    quote.SubtotalCents,
+		ShippingCents:    quote.ShippingCents,
+		TaxCents:         quote.TaxCents,
+		TotalCents:       quote.TotalCents,
+		Currency:         quote.Currency,
+		TaxCalculationID: quote.TaxCalculationID,
+		TaxBreakdown:     copyTaxBreakdown(quote.TaxBreakdown),
+	}
 }
 
 func (h *Handler) CreatePaymentIntent(w http.ResponseWriter, r *http.Request) {
 	user, ok := auth.UserFromContext(r.Context())
 	if !ok {
 		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	idempotencyKey, err := httpx.ReadIdempotencyKey(r)
+	if err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
 		return
 	}
 	var input struct {
@@ -121,7 +168,7 @@ func (h *Handler) CreatePaymentIntent(w http.ResponseWriter, r *http.Request) {
 		CartID:         input.CartID,
 		AddressID:      input.AddressID,
 		QuoteID:        input.CheckoutQuoteID,
-		IdempotencyKey: r.Header.Get("Idempotency-Key"),
+		IdempotencyKey: idempotencyKey,
 		Native:         native,
 	})
 	if err != nil {
@@ -188,7 +235,7 @@ func writeCheckoutError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ErrQuoteExpired):
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "QUOTE_EXPIRED", "checkout quote expired")
 	case errors.Is(err, ErrPaymentProviderUnavailable):
-		httpx.WriteErrorCode(w, r, http.StatusServiceUnavailable, "PAYMENT_PROVIDER_UNAVAILABLE", "payment provider unavailable")
+		httpx.WriteErrorCode(w, r, http.StatusServiceUnavailable, "TAX_UNAVAILABLE", "payment provider unavailable")
 	default:
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid checkout request")
 	}

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 )
 
 var ErrIdempotencyConflict = errors.New("idempotency conflict")
+var ErrIdempotencyRequired = errors.New("idempotency key is required")
 
 type IdempotencyRecord struct {
 	RequestHash  string
@@ -20,6 +22,14 @@ type IdempotencyRecord struct {
 type IdempotencyStore interface {
 	Lookup(userID int64, route, key string) (IdempotencyRecord, bool, error)
 	Save(userID int64, route, key string, record IdempotencyRecord) error
+}
+
+func ReadIdempotencyKey(request *http.Request) (string, error) {
+	key := strings.TrimSpace(request.Header.Get("Idempotency-Key"))
+	if len(key) < 16 || len(key) > 128 {
+		return "", ErrIdempotencyRequired
+	}
+	return key, nil
 }
 
 func ReadAndRestoreBody(request *http.Request) ([]byte, error) {

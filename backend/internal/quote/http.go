@@ -31,6 +31,10 @@ func (h *Handler) CreateDesignQuote(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
 		return
 	}
+	if _, err := httpx.ReadIdempotencyKey(r); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
+		return
+	}
 	designID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil || designID.Version() != 7 {
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid design id")

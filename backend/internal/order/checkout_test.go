@@ -1,7 +1,9 @@
 package order
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -82,6 +84,52 @@ func TestCheckoutQuoteAggregation(t *testing.T) {
 	if quote.TaxCalculationID != "tax_calc_test" || len(quote.Items) != 2 {
 		t.Fatalf("quote snapshot = %+v, want tax calculation and two items", quote)
 	}
+}
+
+func TestCheckoutResponsesUseContractJSONFieldNames(t *testing.T) {
+	quote := CheckoutQuote{
+		ID:               uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abc"),
+		UserID:           7,
+		CartID:           uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abd"),
+		AddressID:        uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abe"),
+		CartSnapshotHash: "cart-hash",
+		Currency:         "USD",
+		TaxCalculationID: "tax-calc",
+		TaxBreakdown:     map[string]int64{"state": 125},
+	}
+	payment := PaymentIntentResponse{
+		OrderID:      quote.ID,
+		ClientSecret: "client-secret",
+	}
+
+	quoteBody, err := json.Marshal(newCheckoutQuoteResponse(quote))
+	if err != nil {
+		t.Fatalf("marshal checkout quote: %v", err)
+	}
+	paymentBody, err := json.Marshal(payment)
+	if err != nil {
+		t.Fatalf("marshal payment intent: %v", err)
+	}
+
+	for _, field := range []string{`"id"`, `"kind":"checkout"`, `"checkout_quote_id"`, `"source_quote_ids"`, `"tax_calculation_id"`, `"tax_breakdown"`} {
+		if !containsJSONField(quoteBody, field) {
+			t.Fatalf("checkout quote JSON = %s, missing %s", quoteBody, field)
+		}
+	}
+	for _, internalField := range []string{`"user_id"`, `"cart_id"`, `"shipping_address_id"`, `"cart_snapshot_hash"`, `"items"`} {
+		if containsJSONField(quoteBody, internalField) {
+			t.Fatalf("checkout quote JSON = %s, exposed internal field %s", quoteBody, internalField)
+		}
+	}
+	for _, field := range []string{`"order_id"`, `"client_secret"`} {
+		if !containsJSONField(paymentBody, field) {
+			t.Fatalf("payment intent JSON = %s, missing %s", paymentBody, field)
+		}
+	}
+}
+
+func containsJSONField(body []byte, field string) bool {
+	return bytes.Contains(body, []byte(field))
 }
 
 func TestCheckoutIdempotency(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -173,6 +174,10 @@ type SQLWebhookService struct {
 	pool *pgxpool.Pool
 }
 
+func webhookEventShouldProcess(processedAt *time.Time) bool {
+	return processedAt == nil
+}
+
 func NewSQLWebhookService(pool *pgxpool.Pool) *SQLWebhookService {
 	return &SQLWebhookService{pool: pool}
 }
@@ -200,7 +205,19 @@ func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
 		RETURNING id
 	`, event.ID, payload).Scan(&eventID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		var processedAt *time.Time
+		if err := tx.QueryRow(ctx, `
+			SELECT id, processed_at
+			FROM webhook_events
+			WHERE provider = 'stripe' AND provider_event_id = $1
+			FOR UPDATE
+		`, event.ID).Scan(&eventID, &processedAt); err != nil {
+			return err
+		}
+		if !webhookEventShouldProcess(processedAt) {
+			return nil
+		}
+		err = nil
 	}
 	if err != nil {
 		return err
@@ -237,6 +254,11 @@ func (s *SQLWebhookService) Process(ctx context.Context, event Event) error {
 				INSERT INTO outbox_jobs (topic, payload)
 				VALUES ('payment.late_success.refund', $1)
 			`, payload); err != nil {
+				return err
+			}
+			if err := insertPaymentAudit(ctx, tx, "payment.late_success", "order", orderPublicID, map[string]any{
+				"status": "succeeded_after_cancellation",
+			}); err != nil {
 				return err
 			}
 		} else if orderStatus == string(OrderPendingPayment) {
@@ -409,6 +431,21 @@ func (s *SQLWebhookService) processSQLRefundEvent(ctx context.Context, tx pgx.Tx
 }
 
 func insertPaymentAuditAndOutbox(ctx context.Context, tx pgx.Tx, action, targetType string, targetID uuid.UUID, after map[string]any) error {
+	if err := insertPaymentAudit(ctx, tx, action, targetType, targetID, after); err != nil {
+		return err
+	}
+	outboxPayload, err := json.Marshal(map[string]any{"action": action, "target_id": targetID.String()})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO outbox_jobs (topic, payload)
+		VALUES ($1, $2)
+	`, action, outboxPayload)
+	return err
+}
+
+func insertPaymentAudit(ctx context.Context, tx pgx.Tx, action, targetType string, targetID uuid.UUID, after map[string]any) error {
 	afterJSON, err := json.Marshal(after)
 	if err != nil {
 		return err
@@ -423,15 +460,7 @@ func insertPaymentAuditAndOutbox(ctx context.Context, tx pgx.Tx, action, targetT
 	`, auditID, action, targetType, targetID, afterJSON); err != nil {
 		return err
 	}
-	outboxPayload, err := json.Marshal(map[string]any{"action": action, "target_id": targetID.String()})
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO outbox_jobs (topic, payload)
-		VALUES ($1, $2)
-	`, action, outboxPayload)
-	return err
+	return nil
 }
 
 func consumeSQLReservations(ctx context.Context, tx pgx.Tx, orderID int64) error {

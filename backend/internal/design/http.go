@@ -35,6 +35,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
 		return
 	}
+	if _, err := httpx.ReadIdempotencyKey(r); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
+		return
+	}
 	var input DesignInput
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_DESIGN", "invalid design")
@@ -97,6 +101,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	user, ok := auth.UserFromContext(r.Context())
 	if !ok {
 		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	if _, err := httpx.ReadIdempotencyKey(r); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
 		return
 	}
 	publicID, err := uuid.Parse(chi.URLParam(r, "id"))

@@ -187,7 +187,7 @@ func (h *RefundHandler) Retry(w http.ResponseWriter, r *http.Request) {
 	}
 	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if len(idempotencyKey) < 16 || len(idempotencyKey) > 128 {
-		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_REQUIRED", "idempotency key is required")
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
 		return
 	}
 	refund, err := h.service.Retry(r.Context(), chi.URLParam(r, "id"), user.Role, idempotencyKey, input.Reason, strconv.FormatInt(user.ID, 10))
@@ -205,7 +205,7 @@ func writeRefundError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ErrRefundInvalidState), errors.Is(err, ErrRefundNotFull), errors.Is(err, ErrRefundPolicyRequired):
 		httpx.WriteErrorCode(w, r, http.StatusConflict, "INVALID_STATE", "refund is not allowed")
 	case errors.Is(err, ErrRefundIdempotencyRequired):
-		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_REQUIRED", "idempotency key is required")
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
 	case errors.Is(err, ErrRefundIdempotencyConflict):
 		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key conflict")
 	default:

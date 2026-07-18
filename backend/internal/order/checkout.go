@@ -48,21 +48,21 @@ type CheckoutQuoteRequest struct {
 }
 
 type CheckoutQuote struct {
-	ID               uuid.UUID
-	UserID           int64
-	CartID           uuid.UUID
-	AddressID        uuid.UUID
-	CartSnapshotHash string
-	SourceQuoteIDs   []uuid.UUID
-	Items            []CheckoutItem
-	Currency         string
-	SubtotalCents    int64
-	ShippingCents    int64
-	TaxCents         int64
-	TotalCents       int64
-	TaxCalculationID string
-	TaxBreakdown     map[string]int64
-	ExpiresAt        time.Time
+	ID               uuid.UUID        `json:"id"`
+	UserID           int64            `json:"user_id"`
+	CartID           uuid.UUID        `json:"cart_id"`
+	AddressID        uuid.UUID        `json:"shipping_address_id"`
+	CartSnapshotHash string           `json:"cart_snapshot_hash"`
+	SourceQuoteIDs   []uuid.UUID      `json:"source_quote_ids"`
+	Items            []CheckoutItem   `json:"items"`
+	Currency         string           `json:"currency"`
+	SubtotalCents    int64            `json:"subtotal_cents"`
+	ShippingCents    int64            `json:"shipping_cents"`
+	TaxCents         int64            `json:"tax_cents"`
+	TotalCents       int64            `json:"total_cents"`
+	TaxCalculationID string           `json:"tax_calculation_id"`
+	TaxBreakdown     map[string]int64 `json:"tax_breakdown"`
+	ExpiresAt        time.Time        `json:"expires_at"`
 }
 
 type PaymentIntentRequest struct {
@@ -81,8 +81,8 @@ type PaymentIntentResult struct {
 }
 
 type PaymentIntentResponse struct {
-	OrderID      uuid.UUID
-	ClientSecret string
+	OrderID      uuid.UUID `json:"order_id"`
+	ClientSecret string    `json:"client_secret"`
 }
 
 type OrderStatus string
