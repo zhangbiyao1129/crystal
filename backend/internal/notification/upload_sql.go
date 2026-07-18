@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/providers/storage"
 )
 
@@ -32,6 +34,34 @@ func (s *SQLUploadService) CreateSlot(ctx context.Context, userID int64, input U
 	if s == nil || s.pool == nil || s.storage == nil {
 		return UploadSlot{}, fmt.Errorf("%w: upload dependencies are required", ErrInvalidUpload)
 	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return UploadSlot{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return UploadSlot{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return UploadSlot{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return UploadSlot{}, err
+			}
+			var slot UploadSlot
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &slot); err != nil {
+				return UploadSlot{}, err
+			}
+			return slot, nil
+		}
+	}
+
 	id, err := uuid.NewV7()
 	if err != nil {
 		return UploadSlot{}, err
@@ -54,7 +84,7 @@ func (s *SQLUploadService) CreateSlot(ctx context.Context, userID int64, input U
 	if err != nil {
 		return UploadSlot{}, err
 	}
-	if err := s.pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO uploaded_files (
 			public_id, user_id, object_key, content_type, content_length, sha256, expires_at
 		)
@@ -64,6 +94,23 @@ func (s *SQLUploadService) CreateSlot(ctx context.Context, userID int64, input U
 		&slot.ID, &slot.UserID, &slot.ObjectKey, &slot.ContentType,
 		&slot.ContentLength, &slot.SHA256, &slot.ExpiresAt,
 	); err != nil {
+		return UploadSlot{}, err
+	}
+
+	if hasIdempotency {
+		responseBody, err := httpx.MarshalEnvelope(slot, httpx.RequestID(ctx))
+		if err != nil {
+			return UploadSlot{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusCreated,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return UploadSlot{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return UploadSlot{}, err
 	}
 	return slot, nil
@@ -81,6 +128,27 @@ func (s *SQLUploadService) Complete(ctx context.Context, userID int64, uploadID 
 		return UploadFile{}, err
 	}
 	defer tx.Rollback(ctx)
+
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return UploadFile{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return UploadFile{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return UploadFile{}, err
+			}
+			var file UploadFile
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &file); err != nil {
+				return UploadFile{}, err
+			}
+			return file, nil
+		}
+	}
 
 	var (
 		slot       UploadSlot
@@ -104,10 +172,24 @@ func (s *SQLUploadService) Complete(ctx context.Context, userID int64, uploadID 
 		return UploadFile{}, err
 	}
 	if status == "uploaded" && uploadedAt != nil {
+		file := UploadFile{UploadSlot: slot, UploadedAt: *uploadedAt}
+		if hasIdempotency {
+			responseBody, err := httpx.MarshalEnvelope(file, httpx.RequestID(ctx))
+			if err != nil {
+				return UploadFile{}, err
+			}
+			if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+				RequestHash:  request.RequestHash,
+				ResponseCode: http.StatusOK,
+				ResponseBody: responseBody,
+			}); err != nil {
+				return UploadFile{}, err
+			}
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return UploadFile{}, err
 		}
-		return UploadFile{UploadSlot: slot, UploadedAt: *uploadedAt}, nil
+		return file, nil
 	}
 	if status != "pending" {
 		return UploadFile{}, ErrUploadMismatch
@@ -139,10 +221,24 @@ func (s *SQLUploadService) Complete(ctx context.Context, userID int64, uploadID 
 	`, uploadID, *uploadedAt, userID); err != nil {
 		return UploadFile{}, err
 	}
+	file := UploadFile{UploadSlot: slot, UploadedAt: *uploadedAt}
+	if hasIdempotency {
+		responseBody, err := httpx.MarshalEnvelope(file, httpx.RequestID(ctx))
+		if err != nil {
+			return UploadFile{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusOK,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return UploadFile{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return UploadFile{}, err
 	}
-	return UploadFile{UploadSlot: slot, UploadedAt: *uploadedAt}, nil
+	return file, nil
 }
 
 func timePtr(value time.Time) *time.Time {

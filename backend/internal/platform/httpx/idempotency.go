@@ -48,6 +48,10 @@ func IdempotencyRequestFromContext(ctx context.Context) (IdempotencyRequest, boo
 	return request, ok
 }
 
+func WithIdempotencyRequest(ctx context.Context, request IdempotencyRequest) context.Context {
+	return context.WithValue(ctx, idempotencyRequestContextKey{}, request)
+}
+
 func RequestID(ctx context.Context) string {
 	return middleware.GetReqID(ctx)
 }
