@@ -145,7 +145,7 @@ func insertM4Order(t *testing.T, pool *pgxpool.Pool, fixture m4Fixture, status s
 	}
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO order_items (order_id, stone_id, inventory_mode, stone_snapshot, quantity, unit_price_cents)
-		VALUES ($1, $2, 'finite', jsonb_build_object('stone_id', $2), 1, $3)
+		VALUES ($1, $2, 'finite', jsonb_build_object('stone_id', $2::bigint), 1, $3)
 	`, orderID, fixture.stoneID, totalCents); err != nil {
 		t.Fatalf("seed order item: %v", err)
 	}

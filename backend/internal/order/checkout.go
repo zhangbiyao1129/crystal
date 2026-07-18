@@ -519,19 +519,15 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 	sourceQuoteIDs := make([]uuid.UUID, 0)
 	cartSnapshots := make([]cartQuoteSnapshot, 0)
 	itemIndexes := make(map[int64]int)
+	type sourceQuoteSnapshot struct {
+		publicID uuid.UUID
+		items    json.RawMessage
+	}
+	sourceSnapshots := make([]sourceQuoteSnapshot, 0)
 	for rows.Next() {
 		var sourceID uuid.UUID
 		var snapshot []byte
 		if err := rows.Scan(&cartPublicID, &sourceID, &snapshot); err != nil {
-			rows.Close()
-			return CheckoutQuote{}, err
-		}
-		var lines []struct {
-			StoneID        uuid.UUID `json:"stone_id"`
-			BeadCount      int       `json:"bead_count"`
-			UnitPriceCents int64     `json:"unit_price_cents"`
-		}
-		if err := json.Unmarshal(snapshot, &lines); err != nil {
 			rows.Close()
 			return CheckoutQuote{}, err
 		}
@@ -540,13 +536,32 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 			QuoteID: sourceID,
 			Items:   append(json.RawMessage(nil), snapshot...),
 		})
+		sourceSnapshots = append(sourceSnapshots, sourceQuoteSnapshot{
+			publicID: sourceID,
+			items:    append(json.RawMessage(nil), snapshot...),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return CheckoutQuote{}, err
+	}
+	rows.Close()
+
+	for _, source := range sourceSnapshots {
+		var lines []struct {
+			StoneID        uuid.UUID `json:"stone_id"`
+			BeadCount      int       `json:"bead_count"`
+			UnitPriceCents int64     `json:"unit_price_cents"`
+		}
+		if err := json.Unmarshal(source.items, &lines); err != nil {
+			return CheckoutQuote{}, err
+		}
 		for _, line := range lines {
 			var stoneID int64
 			var mode string
 			if err := tx.QueryRow(ctx, `
 				SELECT id, inventory_mode::text FROM stones WHERE public_id = $1 AND active
 			`, line.StoneID).Scan(&stoneID, &mode); err != nil {
-				rows.Close()
 				return CheckoutQuote{}, err
 			}
 			item := CheckoutItem{
@@ -564,11 +579,6 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 			items = append(items, item)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return CheckoutQuote{}, err
-	}
-	rows.Close()
 	if cartPublicID == uuid.Nil || len(items) == 0 {
 		return CheckoutQuote{}, ErrCartEmpty
 	}

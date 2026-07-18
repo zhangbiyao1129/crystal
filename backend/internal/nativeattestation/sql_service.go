@@ -160,7 +160,7 @@ func (s *SQLService) Verify(ctx context.Context, challengeID uuid.UUID, binding 
 	var expiresAt time.Time
 	var closedAt *time.Time
 	err = tx.QueryRow(ctx, `
-		SELECT user_id, native_build_id, native_platform, native_device_id_hash, expires_at, closed_at
+		SELECT user_id, native_build_id, native_platform, rtrim(native_device_id_hash), expires_at, closed_at
 		FROM native_attestations
 		WHERE public_id = $1
 		FOR UPDATE
@@ -254,7 +254,7 @@ func (s *SQLService) ConsumeTx(ctx context.Context, tx pgx.Tx, value string, bin
 	var expiresAt time.Time
 	var consumedAt *time.Time
 	err := tx.QueryRow(ctx, `
-		SELECT user_id, native_build_id, native_platform, native_device_id_hash, expires_at, consumed_at
+		SELECT user_id, native_build_id, native_platform, rtrim(native_device_id_hash), expires_at, consumed_at
 		FROM native_attestations
 		WHERE attestation_token_hash = $1
 		FOR UPDATE
