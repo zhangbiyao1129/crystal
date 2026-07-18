@@ -147,6 +147,7 @@ type CheckoutService struct {
 }
 
 type NativeAttestationConsumer func(context.Context, string, NativeAssociation) error
+type NativeAttestationTxConsumer func(context.Context, pgx.Tx, string, NativeAssociation, uuid.UUID) error
 
 type idempotencyValue struct {
 	hash  string
@@ -445,12 +446,13 @@ func hashCartQuoteSnapshots(snapshots []cartQuoteSnapshot) string {
 }
 
 type SQLCheckoutService struct {
-	pool                *pgxpool.Pool
-	taxProvider         tax.Provider
-	paymentProvider     PaymentIntentProvider
-	attestationConsumer NativeAttestationConsumer
-	now                 func() time.Time
-	shippingCents       int64
+	pool                  *pgxpool.Pool
+	taxProvider           tax.Provider
+	paymentProvider       PaymentIntentProvider
+	attestationConsumer   NativeAttestationConsumer
+	attestationTxConsumer NativeAttestationTxConsumer
+	now                   func() time.Time
+	shippingCents         int64
 }
 
 func NewSQLCheckoutService(pool *pgxpool.Pool, taxProvider tax.Provider, paymentProvider PaymentIntentProvider, now func() time.Time) *SQLCheckoutService {
@@ -734,10 +736,14 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 		return PaymentIntentResponse{}, ErrQuoteMismatch
 	}
 	if request.Native != nil {
-		if request.Native.AttestationToken == "" || s.attestationConsumer == nil {
+		if request.Native.AttestationToken == "" || (s.attestationConsumer == nil && s.attestationTxConsumer == nil) {
 			return PaymentIntentResponse{}, ErrNativeAssociationForbidden
 		}
-		if err := s.attestationConsumer(ctx, request.Native.AttestationToken, *request.Native); err != nil {
+		if s.attestationTxConsumer != nil {
+			if err := s.attestationTxConsumer(ctx, tx, request.Native.AttestationToken, *request.Native, request.QuoteID); err != nil {
+				return PaymentIntentResponse{}, err
+			}
+		} else if err := s.attestationConsumer(ctx, request.Native.AttestationToken, *request.Native); err != nil {
 			return PaymentIntentResponse{}, err
 		}
 	}
@@ -834,6 +840,10 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 
 func (s *SQLCheckoutService) SetNativeAttestationConsumer(consumer NativeAttestationConsumer) {
 	s.attestationConsumer = consumer
+}
+
+func (s *SQLCheckoutService) SetNativeAttestationTxConsumer(consumer NativeAttestationTxConsumer) {
+	s.attestationTxConsumer = consumer
 }
 
 func loadCartQuoteSnapshots(ctx context.Context, tx pgx.Tx, cartID uuid.UUID, userID int64) ([]cartQuoteSnapshot, error) {

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 var (
@@ -131,6 +133,27 @@ func (s *SQLService) CreateShipment(ctx context.Context, actor Actor, orderID, c
 	}
 	defer tx.Rollback(ctx)
 
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return Shipment{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return Shipment{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return Shipment{}, err
+			}
+			var shipment Shipment
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &shipment); err != nil {
+				return Shipment{}, err
+			}
+			return shipment, nil
+		}
+	}
+
 	var internalOrderID int64
 	var status string
 	err = tx.QueryRow(ctx, `
@@ -163,6 +186,19 @@ func (s *SQLService) CreateShipment(ctx context.Context, actor Actor, orderID, c
 		WHERE id = $1 AND status = 'in_production'
 	`, internalOrderID); err != nil {
 		return Shipment{}, err
+	}
+	if hasIdempotency {
+		responseBody, err := httpx.MarshalEnvelope(shipment, httpx.RequestID(ctx))
+		if err != nil {
+			return Shipment{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusCreated,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return Shipment{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Shipment{}, err

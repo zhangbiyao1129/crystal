@@ -5,11 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -25,11 +28,29 @@ type IdempotencyRecord struct {
 }
 
 type IdempotencyStore interface {
-	Lookup(userID int64, route, key string) (IdempotencyRecord, bool, error)
-	Save(userID int64, route, key string, record IdempotencyRecord) error
+	Lookup(context.Context, int64, string, string) (IdempotencyRecord, bool, error)
+	Save(context.Context, int64, string, string, IdempotencyRecord) error
 }
 
 type UserIDFromContext func(context.Context) (int64, bool)
+
+type IdempotencyRequest struct {
+	UserID      int64
+	Route       string
+	Key         string
+	RequestHash string
+}
+
+type idempotencyRequestContextKey struct{}
+
+func IdempotencyRequestFromContext(ctx context.Context) (IdempotencyRequest, bool) {
+	request, ok := ctx.Value(idempotencyRequestContextKey{}).(IdempotencyRequest)
+	return request, ok
+}
+
+func RequestID(ctx context.Context) string {
+	return middleware.GetReqID(ctx)
+}
 
 type SQLIdempotencyStore struct {
 	pool *pgxpool.Pool
@@ -39,14 +60,14 @@ func NewSQLIdempotencyStore(pool *pgxpool.Pool) *SQLIdempotencyStore {
 	return &SQLIdempotencyStore{pool: pool}
 }
 
-func (s *SQLIdempotencyStore) Lookup(userID int64, route, key string) (IdempotencyRecord, bool, error) {
+func (s *SQLIdempotencyStore) Lookup(ctx context.Context, userID int64, route, key string) (IdempotencyRecord, bool, error) {
 	if s == nil || s.pool == nil {
 		return IdempotencyRecord{}, false, ErrIdempotencyUnavailable
 	}
 	var record IdempotencyRecord
 	var requestHash []byte
 	err := s.pool.QueryRow(
-		context.Background(),
+		ctx,
 		`SELECT request_hash, response_status, response_body
 		 FROM idempotency_records
 		 WHERE user_id = $1 AND route = $2 AND idempotency_key = $3`,
@@ -62,12 +83,12 @@ func (s *SQLIdempotencyStore) Lookup(userID int64, route, key string) (Idempoten
 	return record, true, nil
 }
 
-func (s *SQLIdempotencyStore) Save(userID int64, route, key string, record IdempotencyRecord) error {
+func (s *SQLIdempotencyStore) Save(ctx context.Context, userID int64, route, key string, record IdempotencyRecord) error {
 	if s == nil || s.pool == nil {
 		return ErrIdempotencyUnavailable
 	}
 	_, err := s.pool.Exec(
-		context.Background(),
+		ctx,
 		`INSERT INTO idempotency_records (
 			user_id, route, idempotency_key, request_hash, response_status, response_body
 		)
@@ -108,9 +129,9 @@ func IdempotencyMiddleware(store IdempotencyStore, userID UserIDFromContext) fun
 				WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid request body")
 				return
 			}
-			requestHash := HashRequestBody(body)
+			requestHash := HashIdempotencyRequest(r, body)
 			route := r.Method + " " + r.URL.Path
-			record, found, err := store.Lookup(id, route, key)
+			record, found, err := store.Lookup(r.Context(), id, route, key)
 			if err != nil {
 				WriteErrorCode(w, r, http.StatusInternalServerError, "INTERNAL", "idempotency unavailable")
 				return
@@ -126,25 +147,71 @@ func IdempotencyMiddleware(store IdempotencyStore, userID UserIDFromContext) fun
 				return
 			}
 
-			recorder := NewResponseRecorder()
-			next.ServeHTTP(recorder, r)
-			status, responseBody := recorder.Result()
-			for name, values := range recorder.Header() {
-				for _, value := range values {
-					w.Header().Add(name, value)
-				}
-			}
-			w.WriteHeader(status)
-			_, _ = w.Write(responseBody)
-			if status >= http.StatusOK && status < http.StatusMultipleChoices {
-				_ = store.Save(id, route, key, IdempotencyRecord{
-					RequestHash:  requestHash,
-					ResponseCode: status,
-					ResponseBody: responseBody,
-				})
-			}
+			requestContext := context.WithValue(r.Context(), idempotencyRequestContextKey{}, IdempotencyRequest{
+				UserID:      id,
+				Route:       route,
+				Key:         key,
+				RequestHash: requestHash,
+			})
+			next.ServeHTTP(w, r.WithContext(requestContext))
 		})
 	}
+}
+
+func LockIdempotencyKey(ctx context.Context, tx pgx.Tx, userID int64, route, key string) error {
+	_, err := tx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+	`, formatIdempotencyLockKey(userID, route, key))
+	return err
+}
+
+func LookupIdempotencyRecord(ctx context.Context, tx pgx.Tx, userID int64, route, key string) (IdempotencyRecord, bool, error) {
+	var record IdempotencyRecord
+	var requestHash []byte
+	err := tx.QueryRow(ctx, `
+		SELECT request_hash, response_status, response_body
+		FROM idempotency_records
+		WHERE user_id = $1 AND route = $2 AND idempotency_key = $3
+	`, userID, route, key).Scan(&requestHash, &record.ResponseCode, &record.ResponseBody)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return IdempotencyRecord{}, false, nil
+	}
+	if err != nil {
+		return IdempotencyRecord{}, false, err
+	}
+	record.RequestHash = hex.EncodeToString(requestHash)
+	return record, true, nil
+}
+
+func SaveIdempotencyRecord(ctx context.Context, tx pgx.Tx, userID int64, route, key string, record IdempotencyRecord) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO idempotency_records (
+			user_id, route, idempotency_key, request_hash, response_status, response_body
+		)
+		VALUES ($1, $2, $3, decode($4, 'hex'), $5, $6)
+	`, userID, route, key, record.RequestHash, record.ResponseCode, record.ResponseBody)
+	return err
+}
+
+func MarshalEnvelope(data any, requestID string) ([]byte, error) {
+	return json.Marshal(struct {
+		Data      any    `json:"data"`
+		RequestID string `json:"request_id"`
+	}{Data: data, RequestID: requestID})
+}
+
+func DecodeEnvelopeData(body []byte, target any) error {
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return err
+	}
+	return json.Unmarshal(envelope.Data, target)
+}
+
+func formatIdempotencyLockKey(userID int64, route, key string) string {
+	return strings.Join([]string{strconv.FormatInt(userID, 10), route, key}, ":")
 }
 
 func ReadAndRestoreBody(request *http.Request) ([]byte, error) {
@@ -166,11 +233,39 @@ func HashRequestBody(body []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func HashIdempotencyRequest(request *http.Request, body []byte) string {
+	hash := sha256.New()
+	writeHashPart(hash, body)
+	for _, header := range []string{
+		"X-Native-Build-Id",
+		"X-Native-Platform",
+		"X-Native-Device-Id-SHA256",
+		"X-Native-Is-Physical",
+	} {
+		writeHashPart(hash, []byte(strings.TrimSpace(request.Header.Get(header))))
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func writeHashPart(writer io.Writer, value []byte) {
+	_, _ = io.WriteString(writer, strconv.Itoa(len(value)))
+	_, _ = io.WriteString(writer, ":")
+	_, _ = writer.Write(value)
+}
+
 func ReplayOrConflict(record IdempotencyRecord, requestHash string) error {
 	if record.RequestHash != requestHash {
 		return ErrIdempotencyConflict
 	}
 	return nil
+}
+
+func WriteIdempotencyConflict(response http.ResponseWriter, request *http.Request, err error) bool {
+	if !errors.Is(err, ErrIdempotencyConflict) {
+		return false
+	}
+	WriteErrorCode(response, request, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key conflict")
+	return true
 }
 
 type ResponseRecorder struct {

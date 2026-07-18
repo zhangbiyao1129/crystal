@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 var (
@@ -121,13 +124,65 @@ func (r *SQLShippingAddressRepository) Save(ctx context.Context, userID int64, i
 	if r == nil || r.pool == nil {
 		return ShippingAddress{}, fmt.Errorf("%w: database pool is required", ErrInvalidAddress)
 	}
+	if request, ok := httpx.IdempotencyRequestFromContext(ctx); ok {
+		tx, err := r.pool.Begin(ctx)
+		if err != nil {
+			return ShippingAddress{}, err
+		}
+		defer tx.Rollback(ctx)
+
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return ShippingAddress{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return ShippingAddress{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return ShippingAddress{}, err
+			}
+			var address ShippingAddress
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &address); err != nil {
+				return ShippingAddress{}, err
+			}
+			return address, nil
+		}
+
+		address, err := saveShippingAddress(ctx, tx, userID, input)
+		if err != nil {
+			return ShippingAddress{}, err
+		}
+		responseBody, err := httpx.MarshalEnvelope(address, httpx.RequestID(ctx))
+		if err != nil {
+			return ShippingAddress{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusOK,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return ShippingAddress{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return ShippingAddress{}, err
+		}
+		return address, nil
+	}
+
+	return saveShippingAddress(ctx, r.pool, userID, input)
+}
+
+func saveShippingAddress(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, userID int64, input ShippingAddressInput) (ShippingAddress, error) {
 	publicID, err := uuid.NewV7()
 	if err != nil {
 		return ShippingAddress{}, err
 	}
 
 	var address ShippingAddress
-	err = r.pool.QueryRow(ctx, `
+	err = db.QueryRow(ctx, `
 		INSERT INTO shipping_addresses (
 			public_id, user_id, recipient_name, line1, line2, city,
 			state, postal_code, country, phone

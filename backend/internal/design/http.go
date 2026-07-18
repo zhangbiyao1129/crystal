@@ -46,6 +46,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	design, err := h.service.Create(r.Context(), user.ID, input)
 	if err != nil {
+		if httpx.WriteIdempotencyConflict(w, r, err) {
+			return
+		}
 		h.writeServiceError(w, r, err)
 		return
 	}
@@ -119,6 +122,9 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	design, err := h.service.Update(r.Context(), user.ID, publicID, input)
 	if err != nil {
+		if httpx.WriteIdempotencyConflict(w, r, err) {
+			return
+		}
 		h.writeServiceError(w, r, err)
 		return
 	}

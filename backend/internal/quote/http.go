@@ -42,6 +42,9 @@ func (h *Handler) CreateDesignQuote(w http.ResponseWriter, r *http.Request) {
 	}
 	quote, err := h.service.CreateDesignQuote(r.Context(), user.ID, designID)
 	if err != nil {
+		if httpx.WriteIdempotencyConflict(w, r, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, ErrDesignUnavailable):
 			httpx.WriteErrorCode(w, r, http.StatusBadRequest, "OUT_OF_STOCK", "design is unavailable")

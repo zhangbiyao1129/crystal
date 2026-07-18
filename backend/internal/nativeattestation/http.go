@@ -1,6 +1,7 @@
 package nativeattestation
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,14 +14,30 @@ import (
 )
 
 type Handler struct {
-	service *Service
+	service Operations
 }
 
-func NewHandler(service *Service) *Handler {
+type Operations interface {
+	IssueChallenge(context.Context, Binding) (Challenge, error)
+	Verify(context.Context, uuid.UUID, Binding, string) (Token, error)
+}
+
+type ChallengeResponse struct {
+	ID        uuid.UUID `json:"id"`
+	Challenge string    `json:"challenge"`
+	ExpiresAt string    `json:"expires_at"`
+}
+
+type TokenResponse struct {
+	Attestation string    `json:"attestation"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+func NewHandler(service Operations) *Handler {
 	return &Handler{service: service}
 }
 
-func Routes(service *Service) httpx.RouterOption {
+func Routes(service Operations) httpx.RouterOption {
 	handler := NewHandler(service)
 	return func(router *chi.Mux) {
 		router.Post("/native/attestations/challenge", handler.IssueChallenge)
@@ -45,14 +62,17 @@ func (h *Handler) IssueChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 	challenge, err := h.service.IssueChallenge(r.Context(), binding)
 	if err != nil {
+		if httpx.WriteIdempotencyConflict(w, r, err) {
+			return
+		}
 		writeAttestationError(w, r, err)
 		return
 	}
-	httpx.WriteEnvelope(w, r, http.StatusCreated, struct {
-		ID        uuid.UUID `json:"id"`
-		Challenge string    `json:"challenge"`
-		ExpiresAt string    `json:"expires_at"`
-	}{challenge.ID, challenge.Secret, challenge.ExpiresAt.UTC().Format(time.RFC3339)})
+	httpx.WriteEnvelope(w, r, http.StatusCreated, ChallengeResponse{
+		ID:        challenge.ID,
+		Challenge: challenge.Secret,
+		ExpiresAt: challenge.ExpiresAt.UTC().Format(time.RFC3339),
+	})
 }
 
 func (h *Handler) Verify(w http.ResponseWriter, r *http.Request) {
@@ -80,13 +100,16 @@ func (h *Handler) Verify(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := h.service.Verify(r.Context(), input.ChallengeID, binding, input.Proof)
 	if err != nil {
+		if httpx.WriteIdempotencyConflict(w, r, err) {
+			return
+		}
 		writeAttestationError(w, r, err)
 		return
 	}
-	httpx.WriteEnvelope(w, r, http.StatusOK, struct {
-		Attestation string    `json:"attestation"`
-		ExpiresAt   time.Time `json:"expires_at"`
-	}{token.Value, token.ExpiresAt})
+	httpx.WriteEnvelope(w, r, http.StatusOK, TokenResponse{
+		Attestation: token.Value,
+		ExpiresAt:   token.ExpiresAt,
+	})
 }
 
 func bindingFromHeaders(r *http.Request, userID int64) (Binding, error) {

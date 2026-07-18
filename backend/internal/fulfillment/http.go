@@ -44,6 +44,9 @@ func (h *Handler) CreateShipment(w http.ResponseWriter, r *http.Request) {
 	}
 	shipment, err := h.service.CreateShipment(r.Context(), Actor{UserID: user.ID, Role: Role(user.Role)}, chi.URLParam(r, "id"), input.Carrier, input.TrackingNumber)
 	if err != nil {
+		if httpx.WriteIdempotencyConflict(w, r, err) {
+			return
+		}
 		httpx.WriteErrorCode(w, r, http.StatusConflict, "INVALID_STATE", "shipment unavailable")
 		return
 	}

@@ -87,6 +87,9 @@ func (h *Handler) SaveShippingAddress(w http.ResponseWriter, r *http.Request) {
 	}
 	address, err := h.addresses.Save(r.Context(), user.ID, input)
 	if err != nil {
+		if httpx.WriteIdempotencyConflict(w, r, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, ErrInvalidAddress):
 			httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_ADDRESS", "invalid shipping address")
@@ -247,7 +250,7 @@ func writeCheckoutError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ErrQuoteExpired):
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "QUOTE_EXPIRED", "checkout quote expired")
 	case errors.Is(err, ErrPaymentProviderUnavailable):
-		httpx.WriteErrorCode(w, r, http.StatusServiceUnavailable, "TAX_UNAVAILABLE", "payment provider unavailable")
+		httpx.WriteErrorCode(w, r, http.StatusServiceUnavailable, "PAYMENT_PROVIDER_UNAVAILABLE", "payment provider unavailable")
 	default:
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid checkout request")
 	}

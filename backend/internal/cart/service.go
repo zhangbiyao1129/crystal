@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 	"github.com/zhangxiuzi/crystal/backend/internal/quote"
 )
 
@@ -129,6 +131,27 @@ func (r *SQLRepository) Replace(ctx context.Context, ownerID int64, quoteIDs []u
 	}
 	defer tx.Rollback(ctx)
 
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return Cart{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return Cart{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return Cart{}, err
+			}
+			var cart Cart
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &cart); err != nil {
+				return Cart{}, err
+			}
+			return cart, nil
+		}
+	}
+
 	internalID, publicID, err := ensureCart(ctx, tx, ownerID)
 	if err != nil {
 		return Cart{}, err
@@ -211,6 +234,20 @@ func (r *SQLRepository) Replace(ctx context.Context, ownerID int64, quoteIDs []u
 			Quote:    owned[quoteID].value,
 			Quantity: 1,
 		})
+	}
+	if hasIdempotency {
+		response := Cart{PublicID: publicID, Items: items}
+		responseBody, err := httpx.MarshalEnvelope(response, httpx.RequestID(ctx))
+		if err != nil {
+			return Cart{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusOK,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return Cart{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Cart{}, err

@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 var (
@@ -173,8 +175,63 @@ func (r *SQLRepository) SaveQuote(ctx context.Context, _ int64, quote Quote) (Qu
 	if err != nil {
 		return Quote{}, err
 	}
+	if request, ok := httpx.IdempotencyRequestFromContext(ctx); ok {
+		return r.saveQuoteWithIdempotency(ctx, quote, snapshot, request)
+	}
+	return r.saveQuote(ctx, r.pool, quote, snapshot)
+}
+
+func (r *SQLRepository) saveQuoteWithIdempotency(ctx context.Context, quote Quote, snapshot []byte, request httpx.IdempotencyRequest) (Quote, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Quote{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+		return Quote{}, err
+	}
+	record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+	if err != nil {
+		return Quote{}, err
+	}
+	if found {
+		if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+			return Quote{}, err
+		}
+		var stored Quote
+		if err := httpx.DecodeEnvelopeData(record.ResponseBody, &stored); err != nil {
+			return Quote{}, err
+		}
+		return stored, nil
+	}
+
+	stored, err := r.saveQuoteInTx(ctx, tx, quote, snapshot)
+	if err != nil {
+		return Quote{}, err
+	}
+	responseBody, err := httpx.MarshalEnvelope(stored, httpx.RequestID(ctx))
+	if err != nil {
+		return Quote{}, err
+	}
+	if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+		RequestHash:  request.RequestHash,
+		ResponseCode: http.StatusCreated,
+		ResponseBody: responseBody,
+	}); err != nil {
+		return Quote{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Quote{}, err
+	}
+	return stored, nil
+}
+
+func (r *SQLRepository) saveQuote(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, quote Quote, snapshot []byte) (Quote, error) {
 	var stored Quote
-	err = r.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		INSERT INTO quotes (
 			public_id, kind, design_id, currency, item_snapshot,
 			subtotal_cents, shipping_cents, tax_cents, total_cents, expires_at
@@ -208,6 +265,10 @@ func (r *SQLRepository) SaveQuote(ctx context.Context, _ int64, quote Quote) (Qu
 	}
 	stored.DesignPublicID = quote.DesignPublicID
 	return stored, nil
+}
+
+func (r *SQLRepository) saveQuoteInTx(ctx context.Context, tx pgx.Tx, quote Quote, snapshot []byte) (Quote, error) {
+	return r.saveQuote(ctx, tx, quote, snapshot)
 }
 
 func (r *SQLRepository) GetQuote(ctx context.Context, ownerID int64, publicID uuid.UUID) (Quote, error) {

@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zhangxiuzi/crystal/backend/internal/auth"
 	"github.com/zhangxiuzi/crystal/backend/internal/cart"
@@ -91,15 +93,15 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 	cartService := cart.NewService(cart.NewSQLRepository(pool))
 	addressService := order.NewShippingAddressService(order.NewSQLShippingAddressRepository(pool))
 	checkoutService := order.NewSQLCheckoutService(pool, tax.StripeAdapter{}, nil, nil)
-	attestationService := nativeattestation.NewService(platformAttestationVerifier{}, nil)
-	checkoutService.SetNativeAttestationConsumer(func(ctx context.Context, token string, association order.NativeAssociation) error {
-		return attestationService.Consume(ctx, token, nativeattestation.Binding{
+	attestationService := nativeattestation.NewSQLService(pool, platformAttestationVerifier{}, nil)
+	checkoutService.SetNativeAttestationTxConsumer(func(ctx context.Context, tx pgx.Tx, token string, association order.NativeAssociation, quoteID uuid.UUID) error {
+		return attestationService.ConsumeTx(ctx, tx, token, nativeattestation.Binding{
 			UserID:       association.UserID,
 			BuildID:      association.BuildID,
 			Platform:     association.Platform,
 			DeviceIDHash: association.DeviceIDHash,
 			Physical:     association.Physical,
-		})
+		}, quoteID)
 	})
 
 	var protectedMiddleware func(http.Handler) http.Handler

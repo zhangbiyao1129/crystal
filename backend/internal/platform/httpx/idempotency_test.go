@@ -34,17 +34,19 @@ func TestReadIdempotencyKeyValidatesContractLength(t *testing.T) {
 }
 
 type memoryIdempotencyStore struct {
-	record *IdempotencyRecord
+	record    *IdempotencyRecord
+	saveCalls int
 }
 
-func (s *memoryIdempotencyStore) Lookup(_ int64, _ string, _ string) (IdempotencyRecord, bool, error) {
+func (s *memoryIdempotencyStore) Lookup(_ context.Context, _ int64, _ string, _ string) (IdempotencyRecord, bool, error) {
 	if s.record == nil {
 		return IdempotencyRecord{}, false, nil
 	}
 	return *s.record, true, nil
 }
 
-func (s *memoryIdempotencyStore) Save(_ int64, _ string, _ string, record IdempotencyRecord) error {
+func (s *memoryIdempotencyStore) Save(_ context.Context, _ int64, _ string, _ string, record IdempotencyRecord) error {
+	s.saveCalls++
 	s.record = &record
 	return nil
 }
@@ -68,6 +70,11 @@ func TestIdempotencyMiddlewareReplaysAndRejectsConflicts(t *testing.T) {
 	if first.Code != http.StatusCreated || calls != 1 {
 		t.Fatalf("first response status=%d calls=%d, want 201/1", first.Code, calls)
 	}
+	store.record = &IdempotencyRecord{
+		RequestHash:  HashIdempotencyRequest(request, []byte(`{"name":"one"}`)),
+		ResponseCode: first.Code,
+		ResponseBody: first.Body.Bytes(),
+	}
 
 	second := httptest.NewRecorder()
 	replay := httptest.NewRequest(http.MethodPost, "/designs", strings.NewReader(`{"name":"one"}`))
@@ -86,12 +93,92 @@ func TestIdempotencyMiddlewareReplaysAndRejectsConflicts(t *testing.T) {
 	}
 }
 
+func TestIdempotencyMiddlewarePassesMetadataWithoutSavingAfterHandler(t *testing.T) {
+	store := &memoryIdempotencyStore{}
+	handler := IdempotencyMiddleware(store, func(context.Context) (int64, bool) {
+		return 7, true
+	})(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		metadata, ok := IdempotencyRequestFromContext(request.Context())
+		if !ok {
+			t.Fatal("idempotency metadata missing from request context")
+		}
+		if metadata.UserID != 7 || metadata.Route != "POST /designs" ||
+			metadata.Key != "middleware-key-0002" ||
+			metadata.RequestHash != HashIdempotencyRequest(request, []byte(`{"name":"one"}`)) {
+			t.Fatalf("idempotency metadata = %+v, want user, route, key and request hash", metadata)
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+
+	request := httptest.NewRequest(http.MethodPost, "/designs", strings.NewReader(`{"name":"one"}`))
+	request.Header.Set("Idempotency-Key", "middleware-key-0002")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status=%d, want 201", response.Code)
+	}
+	if store.saveCalls != 0 {
+		t.Fatalf("save calls=%d, want 0 because business transaction owns persistence", store.saveCalls)
+	}
+}
+
+func TestIdempotencyMiddlewareIncludesNativeBindingHeadersInRequestHash(t *testing.T) {
+	store := &memoryIdempotencyStore{}
+	hashes := make([]string, 0, 2)
+	handler := IdempotencyMiddleware(store, func(context.Context) (int64, bool) {
+		return 7, true
+	})(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		metadata, ok := IdempotencyRequestFromContext(request.Context())
+		if !ok {
+			t.Fatal("idempotency metadata missing from request context")
+		}
+		hashes = append(hashes, metadata.RequestHash)
+		w.WriteHeader(http.StatusCreated)
+	}))
+
+	for _, deviceHash := range []string{
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/native/attestations/challenge", strings.NewReader(`{}`))
+		request.Header.Set("Idempotency-Key", "middleware-key-native-0001")
+		request.Header.Set("X-Native-Build-Id", "ios-build-1")
+		request.Header.Set("X-Native-Platform", "ios")
+		request.Header.Set("X-Native-Device-Id-SHA256", deviceHash)
+		request.Header.Set("X-Native-Is-Physical", "true")
+		handler.ServeHTTP(httptest.NewRecorder(), request)
+	}
+
+	if len(hashes) != 2 {
+		t.Fatalf("hash count=%d, want 2", len(hashes))
+	}
+	if hashes[0] == hashes[1] {
+		t.Fatalf("native request hashes are equal, want device binding to affect idempotency")
+	}
+}
+
+func TestWriteIdempotencyConflict(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPost, "/designs", nil)
+	response := httptest.NewRecorder()
+
+	if !WriteIdempotencyConflict(response, request, ErrIdempotencyConflict) {
+		t.Fatal("idempotency conflict was not handled")
+	}
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"code":"IDEMPOTENCY_CONFLICT"`) {
+		t.Fatalf("response status=%d body=%s, want idempotency conflict", response.Code, response.Body.String())
+	}
+	if WriteIdempotencyConflict(httptest.NewRecorder(), request, errors.New("other")) {
+		t.Fatal("unrelated error should not be handled")
+	}
+}
+
 func TestSQLIdempotencyStoreNilPoolDoesNotPanic(t *testing.T) {
 	store := NewSQLIdempotencyStore(nil)
 	if store == nil {
 		t.Fatal("store is nil")
 	}
-	_, _, err := store.Lookup(7, "POST /designs", "middleware-key-0001")
+	_, _, err := store.Lookup(context.Background(), 7, "POST /designs", "middleware-key-0001")
 	if !errors.Is(err, ErrIdempotencyUnavailable) {
 		t.Fatalf("nil pool lookup error = %v, want ErrIdempotencyUnavailable", err)
 	}

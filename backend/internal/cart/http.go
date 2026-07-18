@@ -69,6 +69,9 @@ func (h *Handler) Replace(w http.ResponseWriter, r *http.Request) {
 	}
 	cart, err := h.service.Replace(r.Context(), user.ID, quoteIDs)
 	if err != nil {
+		if httpx.WriteIdempotencyConflict(w, r, err) {
+			return
+		}
 		h.writeError(w, r, err)
 		return
 	}

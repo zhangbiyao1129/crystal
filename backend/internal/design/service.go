@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 var (
@@ -126,6 +128,13 @@ func NewSQLRepository(pool *pgxpool.Pool) *SQLRepository {
 }
 
 func (r *SQLRepository) Create(ctx context.Context, ownerID int64, input DesignInput) (Design, error) {
+	if request, ok := httpx.IdempotencyRequestFromContext(ctx); ok {
+		return r.createWithIdempotency(ctx, ownerID, input, request)
+	}
+	return r.create(ctx, ownerID, input)
+}
+
+func (r *SQLRepository) create(ctx context.Context, ownerID int64, input DesignInput) (Design, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return Design{}, err
@@ -157,6 +166,81 @@ func (r *SQLRepository) Create(ctx context.Context, ownerID int64, input DesignI
 		return Design{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
+		return Design{}, err
+	}
+	design.Items = append([]DesignItem(nil), input.Items...)
+	return design, nil
+}
+
+func (r *SQLRepository) createWithIdempotency(ctx context.Context, ownerID int64, input DesignInput, request httpx.IdempotencyRequest) (Design, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Design{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+		return Design{}, err
+	}
+	record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+	if err != nil {
+		return Design{}, err
+	}
+	if found {
+		if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+			return Design{}, err
+		}
+		var design Design
+		if err := httpx.DecodeEnvelopeData(record.ResponseBody, &design); err != nil {
+			return Design{}, err
+		}
+		return design, nil
+	}
+
+	design, err := r.createInTx(ctx, tx, ownerID, input)
+	if err != nil {
+		return Design{}, err
+	}
+	responseBody, err := httpx.MarshalEnvelope(design, httpx.RequestID(ctx))
+	if err != nil {
+		return Design{}, err
+	}
+	if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+		RequestHash:  request.RequestHash,
+		ResponseCode: http.StatusCreated,
+		ResponseBody: responseBody,
+	}); err != nil {
+		return Design{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Design{}, err
+	}
+	return design, nil
+}
+
+func (r *SQLRepository) createInTx(ctx context.Context, tx pgx.Tx, ownerID int64, input DesignInput) (Design, error) {
+	publicID, err := uuid.NewV7()
+	if err != nil {
+		return Design{}, err
+	}
+	var design Design
+	var internalID int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO designs (public_id, user_id, status, bead_size_mm, wrist_cm)
+		VALUES ($1, $2, 'draft', $3, $4)
+		RETURNING id, public_id, user_id, status::text, bead_size_mm::float8, wrist_cm::float8
+	`, publicID, ownerID, input.BeadSizeMM, input.WristCM).Scan(
+		&internalID,
+		&design.PublicID,
+		&design.OwnerID,
+		&design.Status,
+		&design.BeadSizeMM,
+		&design.WristCM,
+	)
+	if err != nil {
+		return Design{}, err
+	}
+	if err := insertItems(ctx, tx, internalID, input.Items); err != nil {
 		return Design{}, err
 	}
 	design.Items = append([]DesignItem(nil), input.Items...)
@@ -205,6 +289,13 @@ func (r *SQLRepository) Get(ctx context.Context, ownerID int64, publicID uuid.UU
 }
 
 func (r *SQLRepository) Update(ctx context.Context, ownerID int64, publicID uuid.UUID, input DesignInput) (Design, error) {
+	if request, ok := httpx.IdempotencyRequestFromContext(ctx); ok {
+		return r.updateWithIdempotency(ctx, ownerID, publicID, input, request)
+	}
+	return r.update(ctx, ownerID, publicID, input)
+}
+
+func (r *SQLRepository) update(ctx context.Context, ownerID int64, publicID uuid.UUID, input DesignInput) (Design, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return Design{}, err
@@ -239,6 +330,84 @@ func (r *SQLRepository) Update(ctx context.Context, ownerID int64, publicID uuid
 		return Design{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
+		return Design{}, err
+	}
+	design.Items = append([]DesignItem(nil), input.Items...)
+	return design, nil
+}
+
+func (r *SQLRepository) updateWithIdempotency(ctx context.Context, ownerID int64, publicID uuid.UUID, input DesignInput, request httpx.IdempotencyRequest) (Design, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Design{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+		return Design{}, err
+	}
+	record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+	if err != nil {
+		return Design{}, err
+	}
+	if found {
+		if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+			return Design{}, err
+		}
+		var design Design
+		if err := httpx.DecodeEnvelopeData(record.ResponseBody, &design); err != nil {
+			return Design{}, err
+		}
+		return design, nil
+	}
+
+	design, err := r.updateInTx(ctx, tx, ownerID, publicID, input)
+	if err != nil {
+		return Design{}, err
+	}
+	responseBody, err := httpx.MarshalEnvelope(design, httpx.RequestID(ctx))
+	if err != nil {
+		return Design{}, err
+	}
+	if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+		RequestHash:  request.RequestHash,
+		ResponseCode: http.StatusOK,
+		ResponseBody: responseBody,
+	}); err != nil {
+		return Design{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Design{}, err
+	}
+	return design, nil
+}
+
+func (r *SQLRepository) updateInTx(ctx context.Context, tx pgx.Tx, ownerID int64, publicID uuid.UUID, input DesignInput) (Design, error) {
+	var internalID int64
+	var design Design
+	err := tx.QueryRow(ctx, `
+		UPDATE designs
+		SET status = 'saved', bead_size_mm = $1, wrist_cm = $2
+		WHERE public_id = $3 AND user_id = $4
+		RETURNING id, public_id, user_id, status::text, bead_size_mm::float8, wrist_cm::float8
+	`, input.BeadSizeMM, input.WristCM, publicID, ownerID).Scan(
+		&internalID,
+		&design.PublicID,
+		&design.OwnerID,
+		&design.Status,
+		&design.BeadSizeMM,
+		&design.WristCM,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Design{}, ErrDesignNotFound
+	}
+	if err != nil {
+		return Design{}, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM design_items WHERE design_id = $1`, internalID); err != nil {
+		return Design{}, err
+	}
+	if err := insertItems(ctx, tx, internalID, input.Items); err != nil {
 		return Design{}, err
 	}
 	design.Items = append([]DesignItem(nil), input.Items...)
