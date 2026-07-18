@@ -16,8 +16,8 @@
   - 覆盖 SQL checkout 事务与幂等、库存预占/过期释放、履约发货、原生证明 SQL 生命周期、Webhook SQL 幂等与退款 SQL 状态推进。
 - 创建：`docs/evidence/U017.md`、`docs/evidence/U017A.md`、`docs/evidence/U018.md`、`docs/evidence/U019.md`、`docs/evidence/U020.md`、`docs/evidence/U021.md`
   - 记录每个 execution unit 的 Red/Green、ThinkPad 命令、退出码、代码提交和未执行 provider 边界。
-- 创建：`docs/evidence/results/U017.json`、`docs/evidence/results/U017A.json`、`docs/evidence/results/U018.json`、`docs/evidence/results/U019.json`、`docs/evidence/results/U020.json`、`docs/evidence/results/U021.json`
-  - 记录机器可读的测试结果、验证 commit、环境和清理结果。
+- 创建：`docs/evidence/results/T05-nonpayment-closeout.json`
+  - 记录本轮机器可读的非支付测试结果、验证 commit、环境、图谱索引和清理结果；不伪造 execution unit 的历史 Red/Green/reviewer 链。
 - 修改：`docs/evidence/T05.md`
   - 将旧的开发中状态替换为非支付收口结果，并保留真实支付未执行说明。
 - 修改：`docs/superpowers/execution-units.yaml`
@@ -216,7 +216,7 @@ git commit -m "test(M4): 覆盖支付事件与退款 SQL 状态机"
 - 修改：`docs/superpowers/agent-execution-manifest.yaml`
 - 修改：`docs/superpowers/milestones.md`
 
-- [ ] **步骤 1：先记录当前测试提交和待验证命令**
+- [x] **步骤 1：先记录当前测试提交和待验证命令**
 
 每份 U017-U021 证据都写明：
 
@@ -228,7 +228,7 @@ git commit -m "test(M4): 覆盖支付事件与退款 SQL 状态机"
 - 对应的非支付断言；
 - `provider_not_run` / `device_not_run` 项。
 
-- [ ] **步骤 2：运行文档和 YAML 结构校验**
+- [x] **步骤 2：运行文档和 YAML 结构校验**
 
 ```bash
 git diff --check
@@ -237,7 +237,7 @@ ruby docs/superpowers/scripts/validate-yaml-unique-keys.rb docs/superpowers/agen
 
 预期：无空白错误、无重复 YAML key。
 
-- [ ] **步骤 3：提交证据与台账**
+- [x] **步骤 3：提交证据与台账**
 
 ```bash
 git add docs/evidence docs/superpowers/execution-units.yaml docs/superpowers/agent-execution-manifest.yaml docs/superpowers/milestones.md
@@ -249,11 +249,11 @@ git commit -m "docs(M4): 补齐非支付验证证据台账"
 **文件：**
 - 不新增生产代码文件；更新任务 4 的证据文件和结果 JSON。
 
-- [ ] **步骤 1：上传当前提交到 ThinkPad 隔离目录**
+- [x] **步骤 1：上传当前提交到 ThinkPad 隔离目录**
 
 使用 `git archive HEAD` 传输到唯一临时目录，设置 `PATH=/usr/local/go/bin:$PATH`，不复用项目目录，不读取或写入已有服务配置。
 
-- [ ] **步骤 2：运行 M4 定向、Race、Vet 和全仓测试**
+- [x] **步骤 2：运行 M4 定向、Race、Vet 和全仓测试**
 
 ```bash
 cd backend
@@ -266,7 +266,7 @@ go test ./... -count=1
 
 所有命令都记录退出码；测试结束后确认本次容器、网络、卷和临时目录已删除。
 
-- [ ] **步骤 3：重新索引并执行图谱查询**
+- [x] **步骤 3：重新索引并执行图谱查询**
 
 使用 codebase-memory 对最新 worktree 执行一次完整索引，然后查询：
 
@@ -276,7 +276,7 @@ go test ./... -count=1
 
 结果写入 T05 evidence，若发现真实缺口，先修复再重复任务 5。
 
-- [ ] **步骤 4：提交 ThinkPad 证据**
+- [x] **步骤 4：提交 ThinkPad 证据**
 
 ```bash
 git add docs/evidence/T05.md docs/evidence/U017.md docs/evidence/U017A.md docs/evidence/U018.md docs/evidence/U019.md docs/evidence/U020.md docs/evidence/U021.md docs/evidence/results

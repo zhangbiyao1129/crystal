@@ -1,0 +1,57 @@
+{
+  "phase": "T05",
+  "status": "verified_nonpayment",
+  "tested_commit": "84322f0bef38871fa30d4d21a1b93a8071b4654a",
+  "environment": {
+    "host": "zhang-ThinkPad-T480",
+    "go": "go1.24.1",
+    "isolated_directory": "/root/aura-m4-closeout-84322f0bef38-1784389903",
+    "cleanup": {
+      "containers": 0,
+      "directory_removed": true
+    }
+  },
+  "commands": [
+    {
+      "name": "m4_sql",
+      "command": "cd backend && go test ./tests/integration -run '^TestM4SQL' -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "m4_targeted",
+      "command": "cd backend && go test ./internal/order ./internal/nativeattestation ./internal/platform/httpx ./internal/platform/providers/... ./internal/payment ./internal/fulfillment ./cmd/api ./cmd/worker -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "race",
+      "command": "cd backend && go test -race ./internal/order ./internal/payment -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "vet",
+      "command": "cd backend && go vet ./cmd/api ./cmd/worker ./internal/fulfillment ./internal/nativeattestation ./internal/order ./internal/payment ./internal/platform/httpx ./internal/platform/providers/...",
+      "exit_code": 0
+    },
+    {
+      "name": "all",
+      "command": "cd backend && go test ./... -count=1",
+      "exit_code": 0
+    }
+  ],
+  "codebase_index": {
+    "project": "Users-kanyun-superpowers-crystal-m4-closeout",
+    "nodes": 5810,
+    "edges": 13309
+  },
+  "provider_boundaries": [
+    "stripe_payment_intent",
+    "stripe_tax",
+    "stripe_webhook",
+    "stripe_refund",
+    "payment_sheet",
+    "app_attest",
+    "play_integrity"
+  ],
+  "provider_status": "provider_not_run",
+  "formal_execution_unit_attestation": "pending"
+}
