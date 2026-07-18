@@ -6,10 +6,10 @@
 
 | 项目 | 当前状态 |
 |---|---|
-| 总进度 | 16 / 33 个 execution unit 已完成；M4 代码开发进行中 |
-| 当前里程碑 | M4：下单、库存、支付与退款开发中 |
-| 当前工作 | M4 订单、库存、checkout、Webhook、履约和退款边界收口 |
-| 最近通过门禁 | M1-M3 API 联调、M4 定向单元、Race、Vet 和 ThinkPad PostgreSQL 集成矩阵通过 |
+| 总进度 | 16 / 33 个 execution unit 已完成；M4 非支付代码验证完成 |
+| 当前里程碑 | M4：非支付路径已收口，真实支付待外部联调 |
+| 当前工作 | 保留支付供应商边界，准备进入 M5；形式化 U017-U021 completion attestation 仍待独立 reviewer 提交链 |
+| 最近通过门禁 | M1-M3 API 联调、M4 SQL 专项、M4 定向单元、Race、Vet 和 ThinkPad 整仓 Go 测试通过 |
 | 需要负责人介入 | 暂无。U003、U026 到期时需要原生设备与外部 provider 凭据 |
 
 ## 里程碑路线图
@@ -19,7 +19,7 @@
 | M1：项目可运行基础 | 可启动 API、健康检查、隔离数据库、统一错误响应 | U001、U002、U004、U005、U006 | 已完成 |
 | M2：用户、数据库与认证 | 用户数据、角色、JWT 登录和权限控制 | U007、U008、U009、U008A、U010、U011、U012 | 已完成 |
 | M3：商品设计、报价与购物车 | 商品选择、设计保存、报价快照、购物车 | U013、U014、U015、U016 | 已完成 |
-| M4：下单、库存、支付与退款 | 库存预占、下单、支付 Webhook、订单、退款和履约 | U017、U017A、U018、U019、U020、U021 | 开发中，真实支付待外部联调 |
+| M4：下单、库存、支付与退款 | 库存预占、下单、支付 Webhook、订单、退款和履约 | U017、U017A、U018、U019、U020、U021 | 非支付路径已验证；真实支付待外部联调 |
 | M5：通知、存储、Worker 与后台 | 上传、Push、邮件、异步任务、管理后台与审计 | U022、U022A、U023、U024 | 未开始 |
 | M6：移动端与 Web 联调 | 原生登录、设备证明、移动端支付、Web 商城流程 | U003、U025、U026、U027 | 未开始；部分依赖外部资源 |
 | M7：生产验收与交付 | 生产 Compose、备份恢复、监控、CI、Runbook、发布门禁 | U028、U029、U030 | 未开始 |
@@ -33,14 +33,15 @@
 
 ### 当前进度
 
-- M4 业务代码已实现并通过 ThinkPad 定向验证。
-- 执行台账和外部支付证据仍未收口，当前保持 active。
+- M4 SQL checkout、库存过期、原生证明、Webhook、履约和退款路径已在 ThinkPad 隔离 PostgreSQL 上通过。
+- M4 定向测试、Race、Vet 和 `go test ./... -count=1` 均通过。
+- 真实 Stripe、PaymentSheet、App Attest/Play Integrity 未执行；execution ledger 的形式化 completion attestation 仍保持真实状态。
 
 ### 接下来顺序
 
-1. 补齐 U017-U021 的 Red、Green、独立复核和机器结果证据。
-2. 修复既有 `auth_first_login_test.go` 的 ThinkPad Docker 容器名测试问题，再复跑整仓 `go test ./...`。
-3. 具备真实支付账号和 Webhook 后，执行 Stripe PaymentIntent、Tax、退款和 PaymentSheet 在线验收。
+1. 进入 M5：通知、存储、Worker 与后台能力。
+2. 具备真实支付账号和 Webhook 后，执行 Stripe PaymentIntent、Tax、退款和 PaymentSheet 在线验收。
+3. 有独立 reviewer 提交链后，再补齐 U017-U021 的形式化 Red、Green、completion attestation。
 
 ### 已交付能力
 

@@ -519,19 +519,15 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 	sourceQuoteIDs := make([]uuid.UUID, 0)
 	cartSnapshots := make([]cartQuoteSnapshot, 0)
 	itemIndexes := make(map[int64]int)
+	type sourceQuoteSnapshot struct {
+		publicID uuid.UUID
+		items    json.RawMessage
+	}
+	sourceSnapshots := make([]sourceQuoteSnapshot, 0)
 	for rows.Next() {
 		var sourceID uuid.UUID
 		var snapshot []byte
 		if err := rows.Scan(&cartPublicID, &sourceID, &snapshot); err != nil {
-			rows.Close()
-			return CheckoutQuote{}, err
-		}
-		var lines []struct {
-			StoneID        uuid.UUID `json:"stone_id"`
-			BeadCount      int       `json:"bead_count"`
-			UnitPriceCents int64     `json:"unit_price_cents"`
-		}
-		if err := json.Unmarshal(snapshot, &lines); err != nil {
 			rows.Close()
 			return CheckoutQuote{}, err
 		}
@@ -540,13 +536,32 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 			QuoteID: sourceID,
 			Items:   append(json.RawMessage(nil), snapshot...),
 		})
+		sourceSnapshots = append(sourceSnapshots, sourceQuoteSnapshot{
+			publicID: sourceID,
+			items:    append(json.RawMessage(nil), snapshot...),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return CheckoutQuote{}, err
+	}
+	rows.Close()
+
+	for _, source := range sourceSnapshots {
+		var lines []struct {
+			StoneID        uuid.UUID `json:"stone_id"`
+			BeadCount      int       `json:"bead_count"`
+			UnitPriceCents int64     `json:"unit_price_cents"`
+		}
+		if err := json.Unmarshal(source.items, &lines); err != nil {
+			return CheckoutQuote{}, err
+		}
 		for _, line := range lines {
 			var stoneID int64
 			var mode string
 			if err := tx.QueryRow(ctx, `
 				SELECT id, inventory_mode::text FROM stones WHERE public_id = $1 AND active
 			`, line.StoneID).Scan(&stoneID, &mode); err != nil {
-				rows.Close()
 				return CheckoutQuote{}, err
 			}
 			item := CheckoutItem{
@@ -564,11 +579,6 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 			items = append(items, item)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return CheckoutQuote{}, err
-	}
-	rows.Close()
 	if cartPublicID == uuid.Nil || len(items) == 0 {
 		return CheckoutQuote{}, ErrCartEmpty
 	}
@@ -626,13 +636,13 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 		INSERT INTO quotes (
 			public_id, kind, cart_public_id, shipping_address_public_id,
 			cart_snapshot_hash, source_quote_public_ids, item_snapshot, address_snapshot,
-			tax_breakdown, stripe_tax_calculation_id, subtotal_cents, shipping_cents,
-			tax_cents, total_cents, expires_at
+			currency, tax_breakdown, stripe_tax_calculation_id, subtotal_cents,
+			shipping_cents, tax_cents, total_cents, expires_at
 		)
 		VALUES ($1, 'checkout', $2, $3, decode($4, 'hex'), $5, $6, $7, $8, $9,
-		        $10, $11, $12, $13, $14)
+		        $10, $11, $12, $13, $14, $15)
 	`, quote.ID, quote.CartID, quote.AddressID, quote.CartSnapshotHash, sourceQuoteIDs,
-		itemSnapshot, addressSnapshot, taxResult.Breakdown, taxResult.CalculationID,
+		itemSnapshot, addressSnapshot, quote.Currency, taxResult.Breakdown, taxResult.CalculationID,
 		quote.SubtotalCents, quote.ShippingCents, quote.TaxCents, quote.TotalCents, quote.ExpiresAt); err != nil {
 		return CheckoutQuote{}, err
 	}
@@ -772,11 +782,12 @@ func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request Pa
 	for _, item := range quote.Items {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO order_items (order_id, stone_id, inventory_mode, stone_snapshot, quantity, unit_price_cents)
-			VALUES (
-				(SELECT id FROM orders WHERE public_id = $1),
-				$2, $3, jsonb_build_object('stone_id', $2, 'inventory_mode', $3),
-				$4, $5
-			)
+				VALUES (
+					(SELECT id FROM orders WHERE public_id = $1),
+					$2::bigint, ($3::text)::inventory_mode,
+					jsonb_build_object('stone_id', $2::bigint, 'inventory_mode', $3::text),
+					$4, $5
+				)
 		`, orderID, item.StoneID, item.Mode, item.Quantity, item.UnitPriceCents); err != nil {
 			return PaymentIntentResponse{}, err
 		}
