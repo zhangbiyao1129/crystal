@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 type SQLDeviceTokenService struct {
@@ -36,6 +38,27 @@ func (s *SQLDeviceTokenService) Register(ctx context.Context, binding DeviceBind
 	}
 	defer tx.Rollback(ctx)
 
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if hasIdempotency {
+		if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+			return DeviceToken{}, err
+		}
+		record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+		if err != nil {
+			return DeviceToken{}, err
+		}
+		if found {
+			if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+				return DeviceToken{}, err
+			}
+			var token DeviceToken
+			if err := httpx.DecodeEnvelopeData(record.ResponseBody, &token); err != nil {
+				return DeviceToken{}, err
+			}
+			return token, nil
+		}
+	}
+
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, input.Token); err != nil {
 		return DeviceToken{}, err
 	}
@@ -52,7 +75,11 @@ func (s *SQLDeviceTokenService) Register(ctx context.Context, binding DeviceBind
 		if !sameDevice(&existing, binding) {
 			return DeviceToken{}, ErrPushTokenForbidden
 		}
-		return updateDeviceToken(ctx, tx, existing.ID, input.Token, now, existing)
+		record, err := updateDeviceToken(ctx, tx, existing.ID, input.Token, now, existing)
+		if err != nil {
+			return DeviceToken{}, err
+		}
+		return s.commitRegistration(ctx, tx, record, request, hasIdempotency)
 	}
 
 	existing, err = queryDeviceToken(ctx, tx, `
@@ -66,7 +93,11 @@ func (s *SQLDeviceTokenService) Register(ctx context.Context, binding DeviceBind
 		return DeviceToken{}, err
 	}
 	if err == nil {
-		return updateDeviceToken(ctx, tx, existing.ID, input.Token, now, existing)
+		record, err := updateDeviceToken(ctx, tx, existing.ID, input.Token, now, existing)
+		if err != nil {
+			return DeviceToken{}, err
+		}
+		return s.commitRegistration(ctx, tx, record, request, hasIdempotency)
 	}
 
 	id, err := uuid.NewV7()
@@ -88,10 +119,7 @@ func (s *SQLDeviceTokenService) Register(ctx context.Context, binding DeviceBind
 	); err != nil {
 		return DeviceToken{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return DeviceToken{}, err
-	}
-	return record, nil
+	return s.commitRegistration(ctx, tx, record, request, hasIdempotency)
 }
 
 func (s *SQLDeviceTokenService) Verify(ctx context.Context, binding DeviceBinding) (DeviceToken, error) {
@@ -160,6 +188,29 @@ func updateDeviceToken(ctx context.Context, tx pgx.Tx, id uuid.UUID, token strin
 	if record.UserID != previous.UserID || record.BuildID != previous.BuildID ||
 		record.Platform != previous.Platform || record.DeviceIDHash != previous.DeviceIDHash {
 		return DeviceToken{}, ErrPushTokenForbidden
+	}
+	return record, nil
+}
+
+func (s *SQLDeviceTokenService) commitRegistration(
+	ctx context.Context,
+	tx pgx.Tx,
+	record DeviceToken,
+	request httpx.IdempotencyRequest,
+	hasIdempotency bool,
+) (DeviceToken, error) {
+	if hasIdempotency {
+		responseBody, err := httpx.MarshalEnvelope(record, httpx.RequestID(ctx))
+		if err != nil {
+			return DeviceToken{}, err
+		}
+		if err := httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+			RequestHash:  request.RequestHash,
+			ResponseCode: http.StatusOK,
+			ResponseBody: responseBody,
+		}); err != nil {
+			return DeviceToken{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return DeviceToken{}, err

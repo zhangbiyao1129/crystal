@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zhangxiuzi/crystal/backend/internal/notification"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 func TestM5SQLPushTokenOwnership(t *testing.T) {
@@ -64,5 +65,51 @@ func TestM5SQLPushTokenOwnership(t *testing.T) {
 	}
 	if verified.ID != registered.ID || !verified.Enabled {
 		t.Fatalf("verified SQL token = %+v, want existing enabled token", verified)
+	}
+}
+
+func TestM5SQLPushTokenIdempotencyReplaysRegistration(t *testing.T) {
+	env := newM4TestEnv(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 18, 13, 30, 0, 0, time.UTC)
+	service := notification.NewSQLDeviceTokenService(env.pool, func() time.Time { return now })
+	userID := insertM5UploadUser(t, env, "m5-push-idempotency")
+	binding := notification.DeviceBinding{
+		UserID:       userID,
+		BuildID:      "ios-preview-20260718",
+		Platform:     "ios",
+		DeviceIDHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Physical:     true,
+	}
+	request := httpx.IdempotencyRequest{
+		UserID:      userID,
+		Route:       "POST /devices/push-tokens",
+		Key:         "m5-push-register-0001",
+		RequestHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	registerCtx := httpx.WithIdempotencyRequest(ctx, request)
+	input := notification.PushTokenInput{
+		Token:    "ExponentPushToken[idempotency]",
+		Platform: "ios",
+	}
+	first, err := service.Register(registerCtx, binding, input)
+	if err != nil {
+		t.Fatalf("first register push token: %v", err)
+	}
+	second, err := service.Register(registerCtx, binding, input)
+	if err != nil {
+		t.Fatalf("replayed register push token: %v", err)
+	}
+	if second.ID != first.ID || second.Token != first.Token {
+		t.Fatalf("replayed push token = %+v, want %+v", second, first)
+	}
+	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM device_push_tokens WHERE user_id = $1", userID); got != 1 {
+		t.Fatalf("device_push_tokens rows = %d, want 1", got)
+	}
+	if got := queryM4Int(t, env.pool, `
+		SELECT count(*) FROM idempotency_records
+		WHERE user_id = $1 AND route = 'POST /devices/push-tokens' AND idempotency_key = 'm5-push-register-0001'
+	`, userID); got != 1 {
+		t.Fatalf("push token idempotency records = %d, want 1", got)
 	}
 }
