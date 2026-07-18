@@ -1,0 +1,16 @@
+{
+  "unit_id": "U016",
+  "red_command": "cd backend && go test ./internal/cart -run '^Test(CartOwnership|ReplaceCartWithMultipleQuotes)$'",
+  "red_exit_code": 1,
+  "red_assertion": "undefined: Cart; undefined: ErrCartNotFound; undefined: NewService",
+  "green_command": "cd backend && go test ./internal/cart -run '^Test(CartOwnership|ReplaceCartWithMultipleQuotes)$'",
+  "command_sha256": "edab8511e2cdd6543cde1f72677430e44f09beeb8e3acadd56cf4d6f2e5ed1c9",
+  "tested_commit": "06c77362e0c85148421962f3fb6b1bfc004e0943",
+  "exit_code": 0,
+  "executed_at_utc": "2026-07-18T06:19:37Z",
+  "executor_id": "zhangbiyao@kanyun.com",
+  "reviewer_id": "reviewer@kanyun.com",
+  "reviewer_command": "cd backend && go test ./internal/cart -run '^Test(CartOwnership|ReplaceCartWithMultipleQuotes)$'",
+  "reviewer_result": "PASS",
+  "reviewer_commit": "18bf8426039dc7b6c37f4bd1a09cb1256c2e882c"
+}
