@@ -27,7 +27,42 @@ var (
 	ErrAcceptanceExpired      = errors.New("native acceptance expired")
 	ErrAcceptanceInvalidState = errors.New("native acceptance is not usable")
 	ErrAcceptanceConsumed     = errors.New("native acceptance already consumed")
+	ErrInvalidLoginProbe      = errors.New("invalid native login probe")
+	ErrInvalidFlowStep        = errors.New("invalid native flow step")
 )
+
+type LoginProvider string
+
+const (
+	LoginProviderApple  LoginProvider = "Apple"
+	LoginProviderGoogle LoginProvider = "Google"
+	LoginProviderEmail  LoginProvider = "Email"
+)
+
+const LoginProbePass = "PASS"
+
+type LoginProbe struct {
+	ID         uuid.UUID
+	Binding    nativeattestation.Binding
+	Provider   LoginProvider
+	Result     string
+	VerifiedAt time.Time
+}
+
+type FlowStep string
+
+const (
+	FlowStepPaymentSheetCompleted FlowStep = "payment_sheet_completed"
+	FlowStepPaidOrderRefreshed    FlowStep = "paid_order_refreshed"
+)
+
+type FlowStepReceipt struct {
+	ID         uuid.UUID
+	Binding    nativeattestation.Binding
+	OrderID    uuid.UUID
+	Step       FlowStep
+	VerifiedAt time.Time
+}
 
 type AcceptanceChallenge struct {
 	ID        uuid.UUID
@@ -47,11 +82,13 @@ type AcceptanceToken struct {
 }
 
 type NativeAcceptanceService struct {
-	mu         sync.Mutex
-	verifier   nativeattestation.Verifier
-	now        func() time.Time
-	challenges map[uuid.UUID]*AcceptanceChallenge
-	tokens     map[string]*AcceptanceToken
+	mu          sync.Mutex
+	verifier    nativeattestation.Verifier
+	now         func() time.Time
+	challenges  map[uuid.UUID]*AcceptanceChallenge
+	tokens      map[string]*AcceptanceToken
+	loginProbes map[uuid.UUID]*LoginProbe
+	flowSteps   map[uuid.UUID]*FlowStepReceipt
 }
 
 func NewNativeAcceptanceService(verifier nativeattestation.Verifier, now func() time.Time) *NativeAcceptanceService {
@@ -59,10 +96,12 @@ func NewNativeAcceptanceService(verifier nativeattestation.Verifier, now func() 
 		now = time.Now
 	}
 	return &NativeAcceptanceService{
-		verifier:   verifier,
-		now:        now,
-		challenges: make(map[uuid.UUID]*AcceptanceChallenge),
-		tokens:     make(map[string]*AcceptanceToken),
+		verifier:    verifier,
+		now:         now,
+		challenges:  make(map[uuid.UUID]*AcceptanceChallenge),
+		tokens:      make(map[string]*AcceptanceToken),
+		loginProbes: make(map[uuid.UUID]*LoginProbe),
+		flowSteps:   make(map[uuid.UUID]*FlowStepReceipt),
 	}
 }
 
@@ -178,6 +217,81 @@ func (s *NativeAcceptanceService) Consume(_ context.Context, value string, bindi
 	return nil
 }
 
+func (s *NativeAcceptanceService) RecordLoginProbe(ctx context.Context, token string, binding nativeattestation.Binding, provider LoginProvider) (LoginProbe, error) {
+	if !validLoginProvider(provider) || !validAcceptanceBinding(binding) {
+		return LoginProbe{}, ErrInvalidLoginProbe
+	}
+	if err := s.Consume(ctx, token, binding, AcceptancePurposeLoginProbe); err != nil {
+		return LoginProbe{}, err
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return LoginProbe{}, err
+	}
+	probe := &LoginProbe{
+		ID:         id,
+		Binding:    binding,
+		Provider:   provider,
+		Result:     LoginProbePass,
+		VerifiedAt: s.now(),
+	}
+	s.mu.Lock()
+	s.loginProbes[id] = probe
+	s.mu.Unlock()
+	return *probe, nil
+}
+
+func (s *NativeAcceptanceService) VerifyLoginProbe(_ context.Context, id uuid.UUID, binding nativeattestation.Binding) (LoginProbe, error) {
+	if !validAcceptanceBinding(binding) {
+		return LoginProbe{}, ErrAcceptanceForbidden
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	probe, ok := s.loginProbes[id]
+	if !ok || !sameAcceptanceBinding(probe.Binding, binding) {
+		return LoginProbe{}, ErrAcceptanceForbidden
+	}
+	return *probe, nil
+}
+
+func (s *NativeAcceptanceService) RecordFlowStep(ctx context.Context, token string, binding nativeattestation.Binding, orderID uuid.UUID, step FlowStep) (FlowStepReceipt, error) {
+	purpose, ok := purposeForFlowStep(step)
+	if !ok || orderID == uuid.Nil || orderID.Version() != 7 || !validAcceptanceBinding(binding) {
+		return FlowStepReceipt{}, ErrInvalidFlowStep
+	}
+	if err := s.Consume(ctx, token, binding, purpose); err != nil {
+		return FlowStepReceipt{}, err
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return FlowStepReceipt{}, err
+	}
+	receipt := &FlowStepReceipt{
+		ID:         id,
+		Binding:    binding,
+		OrderID:    orderID,
+		Step:       step,
+		VerifiedAt: s.now(),
+	}
+	s.mu.Lock()
+	s.flowSteps[id] = receipt
+	s.mu.Unlock()
+	return *receipt, nil
+}
+
+func (s *NativeAcceptanceService) VerifyFlowStep(_ context.Context, id uuid.UUID, binding nativeattestation.Binding) (FlowStepReceipt, error) {
+	if !validAcceptanceBinding(binding) {
+		return FlowStepReceipt{}, ErrAcceptanceForbidden
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	receipt, ok := s.flowSteps[id]
+	if !ok || !sameAcceptanceBinding(receipt.Binding, binding) {
+		return FlowStepReceipt{}, ErrAcceptanceForbidden
+	}
+	return *receipt, nil
+}
+
 func validAcceptancePurpose(purpose AcceptancePurpose) bool {
 	switch purpose {
 	case AcceptancePurposeLoginProbe, AcceptancePurposePaymentSheetStep,
@@ -185,6 +299,26 @@ func validAcceptancePurpose(purpose AcceptancePurpose) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func validLoginProvider(provider LoginProvider) bool {
+	switch provider {
+	case LoginProviderApple, LoginProviderGoogle, LoginProviderEmail:
+		return true
+	default:
+		return false
+	}
+}
+
+func purposeForFlowStep(step FlowStep) (AcceptancePurpose, bool) {
+	switch step {
+	case FlowStepPaymentSheetCompleted:
+		return AcceptancePurposePaymentSheetStep, true
+	case FlowStepPaidOrderRefreshed:
+		return AcceptancePurposeOrderRefreshStep, true
+	default:
+		return "", false
 	}
 }
 
