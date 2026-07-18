@@ -66,7 +66,7 @@ tasks:
   - id: T05
     title: Checkout inventory and payment webhooks
     depends_on: [T04]
-    status: planned
+    status: active
     plan_section: "阶段 T05：支付、库存、订单、税费与 Webhook"
     required_evidence: [inventory_race, shipping_address_saved, checkout_idempotency, checkout_reprice, native_attestation, native_order_association, stripe_tax_lifecycle, webhook_duplicate, payment_success, payment_failure, webhook_transaction_retry, inventory_release, webhook_out_of_order, expiry_worker_schedule, tax_snapshot, tax_refund, shipment_visibility, refund_policy, refund_limit, refund_provider_idempotency, refund_state_guard, refund_reconciliation, refund_webhook_idempotency]
     evidence_from_units: {inventory_race: U017, shipping_address_saved: U017A, checkout_idempotency: U018, checkout_reprice: U018, native_attestation: U018, native_order_association: U018, stripe_tax_lifecycle: U018, webhook_duplicate: U019, payment_success: U019, payment_failure: U019, webhook_transaction_retry: U019, inventory_release: U020, webhook_out_of_order: U020, expiry_worker_schedule: U020, tax_snapshot: U021, tax_refund: U021, shipment_visibility: U021, refund_policy: U021, refund_limit: U021, refund_provider_idempotency: U021, refund_state_guard: U021, refund_reconciliation: U021, refund_webhook_idempotency: U021}
