@@ -28,10 +28,10 @@ var (
 )
 
 type CheckoutItem struct {
-	StoneID        int64
-	Quantity       int
-	UnitPriceCents int64
-	Mode           InventoryMode
+	StoneID        int64         `json:"stone_id"`
+	Quantity       int           `json:"quantity"`
+	UnitPriceCents int64         `json:"unit_price_cents"`
+	Mode           InventoryMode `json:"inventory_mode"`
 }
 
 type CartSnapshot struct {
@@ -590,9 +590,189 @@ func (s *SQLCheckoutService) RepriceCheckout(ctx context.Context, request Checko
 	return quote, nil
 }
 
-func (s *SQLCheckoutService) CreatePaymentIntent(_ context.Context, _ PaymentIntentRequest) (PaymentIntentResponse, error) {
+func (s *SQLCheckoutService) CreatePaymentIntent(ctx context.Context, request PaymentIntentRequest) (PaymentIntentResponse, error) {
 	if s.paymentProvider == nil {
 		return PaymentIntentResponse{}, ErrPaymentProviderUnavailable
 	}
-	return PaymentIntentResponse{}, ErrPaymentProviderUnavailable
+	if request.IdempotencyKey == "" {
+		return PaymentIntentResponse{}, fmt.Errorf("%w: idempotency key is required", ErrIdempotencyConflict)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return PaymentIntentResponse{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	requestHashValue := requestHash(request)
+	var replayHash []byte
+	var replayBody []byte
+	err = tx.QueryRow(ctx, `
+		SELECT request_hash, response_body
+		FROM idempotency_records
+		WHERE user_id = $1 AND route = '/checkout/payment-intent' AND idempotency_key = $2
+	`, request.UserID, request.IdempotencyKey).Scan(&replayHash, &replayBody)
+	if err == nil {
+		if hex.EncodeToString(replayHash) != requestHashValue {
+			return PaymentIntentResponse{}, ErrIdempotencyConflict
+		}
+		var response PaymentIntentResponse
+		if err := json.Unmarshal(replayBody, &response); err != nil {
+			return PaymentIntentResponse{}, err
+		}
+		return response, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return PaymentIntentResponse{}, err
+	}
+
+	var quote CheckoutQuote
+	var itemSnapshot, addressSnapshot, taxBreakdown []byte
+	var quoteKind string
+	err = tx.QueryRow(ctx, `
+		SELECT public_id, cart_public_id, shipping_address_public_id, kind::text,
+		       item_snapshot, address_snapshot, tax_breakdown, currency,
+		       subtotal_cents, shipping_cents, tax_cents, total_cents,
+		       stripe_tax_calculation_id, expires_at
+		FROM quotes
+		WHERE public_id = $1
+		  AND kind = 'checkout'
+		  AND cart_public_id = $2
+		  AND shipping_address_public_id = $3
+		  AND expires_at > now()
+		FOR UPDATE
+	`, request.QuoteID, request.CartID, request.AddressID).Scan(
+		&quote.ID, &quote.CartID, &quote.AddressID, &quoteKind,
+		&itemSnapshot, &addressSnapshot, &taxBreakdown, &quote.Currency,
+		&quote.SubtotalCents, &quote.ShippingCents, &quote.TaxCents, &quote.TotalCents,
+		&quote.TaxCalculationID, &quote.ExpiresAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PaymentIntentResponse{}, ErrQuoteMismatch
+	}
+	if err != nil {
+		return PaymentIntentResponse{}, err
+	}
+	if quoteKind != "checkout" {
+		return PaymentIntentResponse{}, ErrQuoteMismatch
+	}
+	if err := json.Unmarshal(itemSnapshot, &quote.Items); err != nil {
+		return PaymentIntentResponse{}, err
+	}
+
+	providerKey := stableProviderKey(request.UserID, "/checkout/payment-intent", request.IdempotencyKey)
+	providerResult, err := s.paymentProvider.Create(ctx, providerKey, quote.TotalCents)
+	if err != nil {
+		return PaymentIntentResponse{}, err
+	}
+	orderID, err := uuid.NewV7()
+	if err != nil {
+		return PaymentIntentResponse{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO orders (
+			public_id, user_id, status, currency, subtotal_cents, shipping_cents,
+			tax_cents, total_cents, address_snapshot, quote_snapshot,
+			native_build_id, native_platform, native_device_id_hash, native_is_physical,
+			stripe_tax_calculation_id, tax_breakdown
+		)
+		VALUES ($1, $2, 'pending_payment', $3, $4, $5, $6, $7, $8, $9,
+		        $10, $11, $12, $13, $14, $15)
+	`, orderID, request.UserID, quote.Currency, quote.SubtotalCents, quote.ShippingCents,
+		quote.TaxCents, quote.TotalCents, addressSnapshot, itemSnapshot,
+		nativeBuildID(request.Native), nativePlatform(request.Native), nativeDeviceHash(request.Native),
+		nativeIsPhysical(request.Native), quote.TaxCalculationID, taxBreakdown); err != nil {
+		return PaymentIntentResponse{}, err
+	}
+
+	for _, item := range quote.Items {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO order_items (order_id, stone_id, inventory_mode, stone_snapshot, quantity, unit_price_cents)
+			VALUES (
+				(SELECT id FROM orders WHERE public_id = $1),
+				$2, $3, jsonb_build_object('stone_id', $2, 'inventory_mode', $3),
+				$4, $5
+			)
+		`, orderID, item.StoneID, item.Mode, item.Quantity, item.UnitPriceCents); err != nil {
+			return PaymentIntentResponse{}, err
+		}
+		if item.Mode != InventoryFinite {
+			continue
+		}
+		var available int
+		if err := tx.QueryRow(ctx, `
+			SELECT on_hand - reserved
+			FROM inventory
+			WHERE stone_id = $1
+			FOR UPDATE
+		`, item.StoneID).Scan(&available); err != nil {
+			return PaymentIntentResponse{}, ErrInventoryUnavailable
+		}
+		if available < item.Quantity {
+			return PaymentIntentResponse{}, ErrInventoryUnavailable
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE inventory
+			SET reserved = reserved + $2, version = version + 1
+			WHERE stone_id = $1
+		`, item.StoneID, item.Quantity); err != nil {
+			return PaymentIntentResponse{}, err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO inventory_reservations (order_id, stone_id, quantity, expires_at)
+			VALUES ((SELECT id FROM orders WHERE public_id = $1), $2, $3, now() + interval '30 minutes')
+		`, orderID, item.StoneID, item.Quantity); err != nil {
+			return PaymentIntentResponse{}, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO payment_attempts (order_id, provider_idempotency_key, stripe_payment_intent_id, status)
+		VALUES ((SELECT id FROM orders WHERE public_id = $1), $2, $3, 'requires_payment')
+	`, orderID, providerKey, providerResult.ProviderID); err != nil {
+		return PaymentIntentResponse{}, err
+	}
+	response := PaymentIntentResponse{OrderID: orderID, ClientSecret: providerResult.ClientSecret}
+	responseBody, err := json.Marshal(response)
+	if err != nil {
+		return PaymentIntentResponse{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO idempotency_records (
+			user_id, route, idempotency_key, request_hash, response_status, response_body
+		)
+		VALUES ($1, '/checkout/payment-intent', $2, decode($3, 'hex'), 201, $4)
+	`, request.UserID, request.IdempotencyKey, requestHashValue, responseBody); err != nil {
+		return PaymentIntentResponse{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PaymentIntentResponse{}, err
+	}
+	return response, nil
+}
+
+func nativeBuildID(value *NativeAssociation) *string {
+	if value == nil {
+		return nil
+	}
+	return &value.BuildID
+}
+
+func nativePlatform(value *NativeAssociation) *string {
+	if value == nil {
+		return nil
+	}
+	return &value.Platform
+}
+
+func nativeDeviceHash(value *NativeAssociation) *string {
+	if value == nil {
+		return nil
+	}
+	return &value.DeviceIDHash
+}
+
+func nativeIsPhysical(value *NativeAssociation) *bool {
+	if value == nil {
+		return nil
+	}
+	return &value.Physical
 }
