@@ -3,25 +3,41 @@ package order
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/zhangxiuzi/crystal/backend/internal/auth"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
 )
 
 type Handler struct {
 	addresses *ShippingAddressService
+	checkout  *CheckoutService
 }
 
 func NewHandler(addresses *ShippingAddressService) *Handler {
 	return &Handler{addresses: addresses}
 }
 
+func NewCheckoutHandler(addresses *ShippingAddressService, checkout *CheckoutService) *Handler {
+	return &Handler{addresses: addresses, checkout: checkout}
+}
+
 func Routes(addresses *ShippingAddressService) httpx.RouterOption {
 	handler := NewHandler(addresses)
 	return func(router *chi.Mux) {
 		router.Put("/checkout/shipping-address", handler.SaveShippingAddress)
+	}
+}
+
+func CheckoutRoutes(addresses *ShippingAddressService, checkout *CheckoutService) httpx.RouterOption {
+	handler := NewCheckoutHandler(addresses, checkout)
+	return func(router *chi.Mux) {
+		router.Put("/checkout/shipping-address", handler.SaveShippingAddress)
+		router.Post("/checkout/quote", handler.RepriceCheckout)
+		router.Post("/checkout/payment-intent", handler.CreatePaymentIntent)
 	}
 }
 
@@ -48,4 +64,106 @@ func (h *Handler) SaveShippingAddress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteEnvelope(w, r, http.StatusOK, address)
+}
+
+func (h *Handler) RepriceCheckout(w http.ResponseWriter, r *http.Request) {
+	user, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	var input struct {
+		CartID    uuid.UUID `json:"cart_id"`
+		AddressID uuid.UUID `json:"shipping_address_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid checkout quote")
+		return
+	}
+	quote, err := h.checkout.RepriceCheckout(r.Context(), CheckoutQuoteRequest{
+		UserID:         user.ID,
+		CartID:         input.CartID,
+		AddressID:      input.AddressID,
+		IdempotencyKey: r.Header.Get("Idempotency-Key"),
+	})
+	if err != nil {
+		writeCheckoutError(w, r, err)
+		return
+	}
+	httpx.WriteEnvelope(w, r, http.StatusOK, quote)
+}
+
+func (h *Handler) CreatePaymentIntent(w http.ResponseWriter, r *http.Request) {
+	user, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	var input struct {
+		CartID          uuid.UUID `json:"cart_id"`
+		AddressID       uuid.UUID `json:"shipping_address_id"`
+		CheckoutQuoteID uuid.UUID `json:"checkout_quote_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid payment intent")
+		return
+	}
+	native, err := nativeAssociationFromHeaders(r)
+	if err != nil {
+		writeCheckoutError(w, r, err)
+		return
+	}
+	response, err := h.checkout.CreatePaymentIntent(r.Context(), PaymentIntentRequest{
+		UserID:         user.ID,
+		CartID:         input.CartID,
+		AddressID:      input.AddressID,
+		QuoteID:        input.CheckoutQuoteID,
+		IdempotencyKey: r.Header.Get("Idempotency-Key"),
+		Native:         native,
+	})
+	if err != nil {
+		writeCheckoutError(w, r, err)
+		return
+	}
+	httpx.WriteEnvelope(w, r, http.StatusCreated, response)
+}
+
+func nativeAssociationFromHeaders(r *http.Request) (*NativeAssociation, error) {
+	buildID := r.Header.Get("X-Native-Build-Id")
+	platform := r.Header.Get("X-Native-Platform")
+	deviceIDHash := r.Header.Get("X-Native-Device-Id-SHA256")
+	physical := r.Header.Get("X-Native-Is-Physical")
+	attestation := r.Header.Get("X-Native-Attestation")
+	present := buildID != "" || platform != "" || deviceIDHash != "" || physical != "" || attestation != ""
+	if !present {
+		return nil, nil
+	}
+	if buildID == "" || platform == "" || deviceIDHash == "" || physical != "true" || attestation == "" {
+		return nil, fmt.Errorf("%w: incomplete native association", ErrNativeAssociationForbidden)
+	}
+	return &NativeAssociation{
+		BuildID:      buildID,
+		Platform:     platform,
+		DeviceIDHash: deviceIDHash,
+		Physical:     true,
+	}, nil
+}
+
+func writeCheckoutError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, ErrCartEmpty):
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "CART_EMPTY", "cart is empty")
+	case errors.Is(err, ErrAddressRequired):
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "ADDRESS_REQUIRED", "shipping address is required")
+	case errors.Is(err, ErrTaxUnavailable):
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "TAX_UNAVAILABLE", "tax provider unavailable")
+	case errors.Is(err, ErrIdempotencyConflict):
+		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key conflict")
+	case errors.Is(err, ErrNativeAssociationForbidden):
+		httpx.WriteErrorCode(w, r, http.StatusForbidden, "FORBIDDEN", "native association rejected")
+	case errors.Is(err, ErrQuoteExpired):
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "QUOTE_EXPIRED", "checkout quote expired")
+	default:
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid checkout request")
+	}
 }
