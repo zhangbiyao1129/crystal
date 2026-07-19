@@ -1,7 +1,7 @@
 {
   "unit_id": "U028",
   "status": "verified_nonpayment",
-  "tested_commit": "6a8ce8f",
+  "tested_commit": "792a622",
   "commands": [
     {
       "name": "script_contract",
@@ -9,6 +9,13 @@
       "exit_code": 0,
       "runs": 2,
       "assertions": 56
+    },
+    {
+      "name": "backup_script_regression",
+      "command": "ruby infra/backup/test_backup_script.rb",
+      "exit_code": 0,
+      "runs": 1,
+      "assertions": 2
     },
     {
       "name": "observability_go_gate",
@@ -36,12 +43,28 @@
       "integration_seconds": 119.293,
       "vet": "passed",
       "race": "passed"
+    },
+    {
+      "name": "thinkpad_backup_restore",
+      "command": "temporary PostgreSQL 16 container + static age 1.2.1 + infra/backup/backup.sh + infra/backup/restore-test.sh",
+      "exit_code": 0,
+      "restore_verified": true,
+      "schema_version": "000005_native_acceptance.sql",
+      "order_count": 1,
+      "order_total_cents": 1234
+    },
+    {
+      "name": "thinkpad_audit_retention",
+      "command": "temporary PostgreSQL 16 container + infra/observability/audit-log-retention-test.sh",
+      "exit_code": 0,
+      "audit_retention_verified": true
     }
   ],
   "external": {
     "clean_docker_build_without_cache": "blocked_network",
-    "backup_restore": "not_run_missing_age_and_postgres_cli",
-    "audit_log_retention_database_test": "not_run_missing_host_psql",
+    "backup_restore": "verified_isolated_fixture",
+    "audit_log_retention_database_test": "verified_isolated_fixture",
+    "production_backup_target": "not_run",
     "webhook_replay": "not_run",
     "notification_end_to_end": "not_run",
     "fault_injection": "blocked_external",

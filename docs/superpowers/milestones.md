@@ -8,7 +8,7 @@
 |---|---|
 | 总进度 | 16 / 33 个 execution unit 已完成；M4 非支付代码验证完成，M5 U022/U022A/U023/U024 与 M6 U025/U026 非支付能力已验证 |
 | 当前里程碑 | M7：非支付交付门禁已验证，正式外部验收待资源 |
-| 当前工作 | U030 非支付行为测试、YAML 门禁和 ThinkPad 审计测试已通过；正式 manifest replay 在历史 U005 Compose 依赖下载处受网络阻断，支付/provider/真机/备份/独立 reviewer 仍未执行 |
+| 当前工作 | U030 非支付行为测试、YAML 门禁和 ThinkPad 审计测试已通过；U028 隔离备份恢复与审计保留已验证；正式 manifest replay 在历史 U005 Compose 依赖下载处受网络阻断，支付/provider/真机/外部通知/独立 reviewer 仍未执行 |
 | 最近通过门禁 | ThinkPad 整仓 Go 测试、M5 SQL 专项、Race 和 Vet 通过 |
 | 需要负责人介入 | 暂无。U003、U026 到期时需要原生设备与外部 provider 凭据 |
 
@@ -22,7 +22,7 @@
 | M4：下单、库存、支付与退款 | 库存预占、下单、支付 Webhook、订单、退款和履约 | U017、U017A、U018、U019、U020、U021 | 非支付路径已验证；真实支付待外部联调 |
 | M5：通知、存储、Worker 与后台 | 上传、Push、邮件、异步任务、管理后台与审计 | U022、U022A、U023、U024 | U022/U022A/U023/U024 非支付能力已验证，形式化 reviewer 仍待补齐 |
 | M6：移动端与 Web 联调 | 原生登录、设备证明、移动端支付、Web 商城流程 | U003、U025、U026、U027 | U025/U026/U027 非支付路径已验证；U003 待推进，U026/U027 外部验收待资源 |
-| M7：生产验收与交付 | 生产 Compose、备份恢复、监控、CI、Runbook、发布门禁 | U028、U029、U030 | U028/U029 非支付门禁已验证；U030 行为门禁已通过，历史 Compose replay、备份、告警、实际 CI runner 和正式 reviewer 仍受外部条件阻断 |
+| M7：生产验收与交付 | 生产 Compose、备份恢复、监控、CI、Runbook、发布门禁 | U028、U029、U030 | U028/U029 非支付门禁已验证，U028 隔离备份恢复与审计保留已通过；U030 行为门禁已通过，历史 Compose replay、外部通知/告警、实际 CI runner 和正式 reviewer 仍受外部条件阻断 |
 
 ## 当前里程碑：M6 移动端与 Web 联调
 
@@ -42,6 +42,7 @@
 - U025/U026 移动端已接入 Clerk 状态桥、设计保存、attestation、购物袋、原生订单、Push token 和支付未配置阻断；Web export 与原生验证脚本通过。
 - U027 Web 已接入共享 API 客户端和商业流程控制器；本地 mock server 行为测试、Web build、渲染测试、lint 与 ThinkPad 后端整仓回归通过。
 - U028 production Compose 已在 ThinkPad 以独立 project/volume 启动：迁移、API、Worker、PostgreSQL、Caddy healthy，readiness 通过且公网入口不暴露 metrics。
+- U028 备份脚本已修复 SHA-256 sidecar 指向临时路径的问题；ThinkPad 临时 PostgreSQL + age fixture 已完成加密备份、恢复和 90 天审计保留验证。
 - U029 已加入 CI workflow、Runbook validator、授权审计和 integration 入口；本地契约门禁与 ThinkPad 授权审计/集成测试通过。
 - 真实 R2、Expo Push、Apple App Attest 和 Google Play Integrity 未执行；形式化 completion attestation 仍保持待独立 reviewer。
 
@@ -49,7 +50,7 @@
 
 1. 继续推进 U026/U027：补真机 attestation、Push ticket/receipt、EAS build、Web 认证桥和 provider 登录矩阵；支付在线链路保持外部阻断。
 2. 具备真实 provider 与真机后，补 R2、Expo、App Attest、Play Integrity 和支付在线验收。
-3. 继续执行 U030 清单 validator 与最终证据汇总；实际 CI runner、备份恢复、部署/回滚和 provider/真机资源仍需外部验收后，再补齐全部形式化 completion attestation。
+3. 继续执行 U030 清单 validator 与最终证据汇总；实际 CI runner、生产备份目标、部署/回滚和 provider/真机资源仍需外部验收后，再补齐全部形式化 completion attestation。
 
 ### 已交付能力
 
