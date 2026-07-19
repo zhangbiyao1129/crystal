@@ -96,6 +96,15 @@ class EvidenceReplayGateTest < Minitest::Test
     assert_includes source, "def replay_command(command)"
     assert_includes source, "build --no-cache"
   end
+
+  def test_validator_normalizes_yaml_numeric_commit_anchors
+    source = File.read(File.expand_path("validate-execution-manifest.rb", __dir__))
+
+    assert_includes source, 'unit.fetch("active_from_commit").to_s'
+    assert_includes source, 'unit.fetch("implementation_commit").to_s'
+    assert_includes source, 'unit.fetch("red_commit").to_s'
+    assert_includes source, 'unit.fetch("evidence_commit").to_s'
+  end
 end
 
 class ManifestValidatorBehaviorTest < Minitest::Test

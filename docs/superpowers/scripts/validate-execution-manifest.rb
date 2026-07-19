@@ -326,20 +326,20 @@ units.each do |unit|
       dependency_unit = unit_by_id.fetch(dependency)
       raise "#{id} starts before #{dependency} is complete" unless dependency_unit.fetch("status") == "complete"
       dependency_completion = completion_attestation!(repo.to_s, dependency_unit.fetch("evidence_commit"), dependency)
-      active_from_commit = unit.fetch("active_from_commit")
+      active_from_commit = unit.fetch("active_from_commit").to_s
       raise "#{id} active_from_commit precedes dependency #{dependency} completion" unless system("git", "-C", repo.to_s, "merge-base", "--is-ancestor", dependency_completion, active_from_commit, out: File::NULL, err: File::NULL)
     end
-    sha = unit.fetch("active_from_commit")
+    sha = unit.fetch("active_from_commit").to_s
     raise "#{id} active_from_commit is not a commit SHA" unless sha.match?(/\A[0-9a-f]{40}\z/)
     raise "#{id} active_from_commit does not exist" unless system("git", "-C", manifest_path.dirname.join("..", "..").cleanpath.to_s, "cat-file", "-e", "#{sha}^{commit}", out: File::NULL, err: File::NULL)
     if status == "complete"
-      implementation_commit = unit.fetch("implementation_commit")
+      implementation_commit = unit.fetch("implementation_commit").to_s
       raise "#{id} implementation_commit is not a commit SHA" unless implementation_commit.match?(/\A[0-9a-f]{40}\z/)
       raise "#{id} implementation_commit does not exist" unless system("git", "-C", manifest_path.dirname.join("..", "..").cleanpath.to_s, "cat-file", "-e", "#{implementation_commit}^{commit}", out: File::NULL, err: File::NULL)
       repo_path = manifest_path.dirname.join("..", "..").cleanpath.to_s
       raise "#{id} implementation_commit must strictly follow active_from_commit" if sha == implementation_commit
       raise "#{id} implementation_commit precedes active_from_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", sha, implementation_commit, out: File::NULL, err: File::NULL)
-      red_commit = unit.fetch("red_commit")
+      red_commit = unit.fetch("red_commit").to_s
       raise "#{id} red_commit is not a commit SHA" unless red_commit.match?(/\A[0-9a-f]{40}\z/)
       raise "#{id} red_commit must strictly follow active_from_commit" if red_commit == sha
       raise "#{id} red_commit precedes active_from_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", sha, red_commit, out: File::NULL, err: File::NULL)
@@ -352,7 +352,7 @@ units.each do |unit|
       raise "#{id} red_commit changes non-test files: #{unexpected_red_files.join(', ')}" unless unexpected_red_files.empty?
       raise "#{id} implementation_commit precedes red_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", red_commit, implementation_commit, out: File::NULL, err: File::NULL)
       raise "#{id} implementation_commit must strictly follow red_commit" if red_commit == implementation_commit
-      evidence_commit = unit.fetch("evidence_commit")
+      evidence_commit = unit.fetch("evidence_commit").to_s
       raise "#{id} evidence_commit is not a commit SHA" unless evidence_commit.match?(/\A[0-9a-f]{7,40}\z/)
       raise "#{id} evidence_commit does not exist" unless system("git", "-C", repo_path, "cat-file", "-e", "#{evidence_commit}^{commit}", out: File::NULL, err: File::NULL)
       raise "#{id} evidence_commit precedes implementation_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", implementation_commit, evidence_commit, out: File::NULL, err: File::NULL)
