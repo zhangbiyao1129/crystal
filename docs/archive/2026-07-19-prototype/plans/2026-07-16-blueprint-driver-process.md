@@ -8,7 +8,7 @@
 
 **技术栈：** Markdown、YAML（registry/profiles）、Ruby 发布脚本（~/ai-rules 现有工具链）。
 
-设计来源：`docs/superpowers/specs/2026-07-16-blueprint-driver-process-design.md`。
+设计来源：`docs/archive/2026-07-19-prototype/specs/2026-07-16-blueprint-driver-process-design.md`。
 
 ---
 
@@ -16,9 +16,9 @@
 
 **仓库内（crystal 仓库）：**
 
-- 创建：`docs/superpowers/runbooks/phase-1-fix-blocking-defects.md` — 修阻塞缺陷阶段清单与出口条件。
-- 创建：`docs/superpowers/runbooks/phase-2-verify-units.md` — 逐 unit 过门禁阶段清单与出口条件。
-- 创建：`docs/superpowers/runbooks/phase-3-complete-specs.md` — 触发式补规格空白阶段清单与出口条件。
+- 创建：`docs/archive/2026-07-19-prototype/runbooks/phase-1-fix-blocking-defects.md` — 修阻塞缺陷阶段清单与出口条件。
+- 创建：`docs/archive/2026-07-19-prototype/runbooks/phase-2-verify-units.md` — 逐 unit 过门禁阶段清单与出口条件。
+- 创建：`docs/archive/2026-07-19-prototype/runbooks/phase-3-complete-specs.md` — 触发式补规格空白阶段清单与出口条件。
 
 **全局配置（~/ai-rules，改动前须用户确认）：**
 
@@ -33,7 +33,7 @@
 ### 任务 1：创建 Phase 1 Runbook（修阻塞缺陷）
 
 **文件：**
-- 创建：`docs/superpowers/runbooks/phase-1-fix-blocking-defects.md`
+- 创建：`docs/archive/2026-07-19-prototype/runbooks/phase-1-fix-blocking-defects.md`
 
 - [ ] **步骤 1：先精确定位所有需要补 go.sum 的 unit**
 
@@ -47,7 +47,7 @@ grep -oE 'id: U[0-9A-Z]+.*?files: \[[^]]*\]' docs/superpowers/execution-units.ya
 
 - [ ] **步骤 2：写 Phase 1 Runbook**
 
-创建 `docs/superpowers/runbooks/phase-1-fix-blocking-defects.md`，内容：
+创建 `docs/archive/2026-07-19-prototype/runbooks/phase-1-fix-blocking-defects.md`，内容：
 
 ````markdown
 # Phase 1 — 修阻塞缺陷
@@ -98,7 +98,7 @@ ruby docs/superpowers/scripts/test_validate_execution_manifest.rb
 - [ ] **步骤 4：Commit**
 
 ```bash
-git add docs/superpowers/runbooks/phase-1-fix-blocking-defects.md
+git add docs/archive/2026-07-19-prototype/runbooks/phase-1-fix-blocking-defects.md
 git commit -m "docs(runbook): 增加 Phase 1 修阻塞缺陷清单"
 ```
 
@@ -107,11 +107,11 @@ git commit -m "docs(runbook): 增加 Phase 1 修阻塞缺陷清单"
 ### 任务 2：创建 Phase 2 Runbook（逐 unit 过门禁）
 
 **文件：**
-- 创建：`docs/superpowers/runbooks/phase-2-verify-units.md`
+- 创建：`docs/archive/2026-07-19-prototype/runbooks/phase-2-verify-units.md`
 
 - [ ] **步骤 1：写 Phase 2 Runbook**
 
-创建 `docs/superpowers/runbooks/phase-2-verify-units.md`，内容：
+创建 `docs/archive/2026-07-19-prototype/runbooks/phase-2-verify-units.md`，内容：
 
 ````markdown
 # Phase 2 — 逐 unit 真实过门禁
@@ -154,7 +154,7 @@ ruby docs/superpowers/scripts/test_validate_execution_manifest.rb
 - [ ] **步骤 3：Commit**
 
 ```bash
-git add docs/superpowers/runbooks/phase-2-verify-units.md
+git add docs/archive/2026-07-19-prototype/runbooks/phase-2-verify-units.md
 git commit -m "docs(runbook): 增加 Phase 2 逐 unit 过门禁清单"
 ```
 
@@ -163,11 +163,11 @@ git commit -m "docs(runbook): 增加 Phase 2 逐 unit 过门禁清单"
 ### 任务 3：创建 Phase 3 Runbook（补规格空白）
 
 **文件：**
-- 创建：`docs/superpowers/runbooks/phase-3-complete-specs.md`
+- 创建：`docs/archive/2026-07-19-prototype/runbooks/phase-3-complete-specs.md`
 
 - [ ] **步骤 1：写 Phase 3 Runbook**
 
-创建 `docs/superpowers/runbooks/phase-3-complete-specs.md`，内容：
+创建 `docs/archive/2026-07-19-prototype/runbooks/phase-3-complete-specs.md`，内容：
 
 ````markdown
 # Phase 3 — 补规格空白
@@ -215,7 +215,7 @@ ruby docs/superpowers/scripts/test_validate_execution_manifest.rb
 - [ ] **步骤 3：Commit**
 
 ```bash
-git add docs/superpowers/runbooks/phase-3-complete-specs.md
+git add docs/archive/2026-07-19-prototype/runbooks/phase-3-complete-specs.md
 git commit -m "docs(runbook): 增加 Phase 3 补规格空白清单"
 ```
 

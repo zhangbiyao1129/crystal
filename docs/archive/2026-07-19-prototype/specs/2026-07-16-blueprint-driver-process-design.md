@@ -107,9 +107,9 @@ docs/superpowers/runbooks/  (AURA 仓库内,项目专属)
 
 **仓库产出物**:
 
-- `docs/superpowers/runbooks/phase-1-fix-blocking-defects.md`
-- `docs/superpowers/runbooks/phase-2-verify-units.md`
-- `docs/superpowers/runbooks/phase-3-complete-specs.md`
+- `docs/archive/2026-07-19-prototype/runbooks/phase-1-fix-blocking-defects.md`
+- `docs/archive/2026-07-19-prototype/runbooks/phase-2-verify-units.md`
+- `docs/archive/2026-07-19-prototype/runbooks/phase-3-complete-specs.md`
 - 本设计文档。
 
 **触发方式**:显式 `/aura-blueprint-driver` 或自然语言"继续补全 AURA 蓝图",不自动触发。

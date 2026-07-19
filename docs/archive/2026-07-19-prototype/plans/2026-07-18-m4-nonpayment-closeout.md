@@ -26,9 +26,9 @@
   - T05 继续保持 `active`，不移除 provider/device 未执行门禁；本轮只更新 execution units 的真实工作状态和 T05 汇总证据。
 - 修改：`docs/superpowers/milestones.md`
   - 更新 M4 进度、最近验证和进入 M5 前仍需外部支付/原生资源的事项。
-- 创建：`docs/superpowers/specs/2026-07-18-m4-nonpayment-closeout-design.md`
+- 创建：`docs/archive/2026-07-19-prototype/specs/2026-07-18-m4-nonpayment-closeout-design.md`
   - 已在设计阶段提交，作为本计划的边界来源。
-- 创建：`docs/superpowers/plans/2026-07-18-m4-nonpayment-closeout.md`
+- 创建：`docs/archive/2026-07-19-prototype/plans/2026-07-18-m4-nonpayment-closeout.md`
   - 本实现计划。
 
 ### 任务 1：建立测试夹具并覆盖 SQL 库存、过期与履约

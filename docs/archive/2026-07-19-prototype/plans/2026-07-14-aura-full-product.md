@@ -14,7 +14,7 @@
 
 执行者先读取：
 
-1. `docs/superpowers/specs/2026-07-14-aura-full-product-design.md`
+1. `docs/archive/2026-07-19-prototype/specs/2026-07-14-aura-full-product-design.md`
 2. `docs/superpowers/agent-execution-manifest.yaml`
 3. `docs/superpowers/toolchain.md`
 4. `docs/superpowers/data-dictionary.md`

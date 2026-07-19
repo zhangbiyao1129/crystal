@@ -1,64 +1,55 @@
-# AURA Crystal 项目协作规则
+# AURA Crystal 项目规则
 
-本文件只声明 AURA Crystal 的项目特例；通用沟通、安全、Git、TDD 和审查规则继承
-上级全局 `AGENTS.md`。
+本文件只声明项目特例。通用沟通、安全、Git、TDD 和审查规则继承全局 `AGENTS.md`。
 
-## 开始工作前
+## 开始前
 
-1. 先阅读 `README.md`、`docs/当前工作状态-2026-07-19.md` 和相关模块现有实现。
-2. 涉及里程碑或状态时，读取 `docs/superpowers/execution-units.yaml` 与
-   `docs/superpowers/agent-execution-manifest.yaml`，不要仅凭提交信息判断完成度。
-3. 涉及工具版本时读取 `docs/superpowers/toolchain.md`。
-4. 涉及部署、迁移、恢复或故障处理时，先读取 `docs/runbooks/` 对应 Runbook。
+1. 阅读 `README.md` 和 `docs/README.md`。
+2. 部署、回滚、恢复或故障处理前，阅读 `docs/deployment.md` 与 `docs/runbooks/`。
+3. 涉及 API、数据库、订单状态或交付门禁时，读取对应契约和机器台账，不从归档文档推断当前状态。
 
-## 项目事实来源
+## 活动事实源
 
-- 产品范围：`docs/superpowers/specs/2026-07-14-aura-full-product-design.md`
-- API 设计契约：`docs/superpowers/contracts/openapi.yaml`
-- 可执行 API 契约：`backend/api/openapi.yaml`
+- API：`backend/api/openapi.yaml`
 - 数据约束：`docs/superpowers/contracts/schema-contract.sql`
 - 订单状态机：`docs/superpowers/contracts/checkout-state-machine.md`
-- 执行单元与状态：`docs/superpowers/execution-units.yaml`
-- 任务、证据与发布门禁：`docs/superpowers/agent-execution-manifest.yaml`
-- 管理进度视图：`docs/superpowers/milestones.md`
+- 执行台账：`docs/superpowers/execution-units.yaml`
+- 发布门禁：`docs/superpowers/agent-execution-manifest.yaml`
+- 工具版本：`docs/superpowers/toolchain.md`
+- 管理视图：`docs/superpowers/milestones.md`
+- 验证证据：`docs/evidence/`
 
-文档冲突时，不自行选择更方便的版本；先按上述事实来源对齐并说明冲突。
+`docs/archive/` 是历史记录，只用于追溯。历史计划、规格或状态与当前代码冲突时，以活动事实源、测试和运行时证据为准。
 
-## 代码边界
+## 目录边界
 
-- `app/`：Web 商城和运营后台。
+- `app/`：Web 商城与运营后台。
 - `apps/mobile/`：Expo iOS/Android 客户端。
-- `backend/cmd/`：API、Worker、bootstrap 入口。
-- `backend/internal/`：Go 业务模块与 Provider。
-- `backend/db/`：migration 和 sqlc 查询。
+- `apps/src/api/generated/`：生成客户端，禁止手工修改。
+- `backend/cmd/`：API、Worker 与 bootstrap 入口。
+- `backend/internal/`：Go 业务模块和 Provider 接口。
+- `backend/db/`：migration 与查询。
 - `infra/`：Compose、Caddy、备份和可观测性。
-- `apps/src/api/generated/`：固定生成器产物，禁止手工编辑。
+- `docs/evidence/`：机器门禁依赖路径，不移动、不伪造。
 
-修改 OpenAPI 时，先更新设计契约和 `backend/api/openapi.yaml`，再重新生成共享客户端
-与 fixture，并运行 `scripts/check-openapi-generated.sh`。
+## 不可破坏规则
 
-已交付 migration 只追加，不改写；金额使用 USD 美分整数，公开业务 ID 使用 UUIDv7。
+- OpenAPI 变更后重新生成共享客户端，并运行 `scripts/check-openapi-generated.sh`。
+- 已交付 migration 只追加，不改写。
+- 金额使用 USD 美分整数；对外业务 ID 使用 UUIDv7。
+- API 是业务数据的唯一可信写入口。
+- Provider、真机或外部资源未验证时，明确标记为未覆盖，不写成已完成。
 
-## 包管理与版本
+## 包管理
 
-- 仓库根只使用 pnpm 和已提交的 `pnpm-lock.yaml`。
-- `apps/mobile/` 只使用 npm、`npm ci` 和该目录的 `package-lock.json`。
+- 根 Web 使用 pnpm 和 `pnpm-lock.yaml`。
+- `apps/mobile/` 使用 npm 和该目录的 `package-lock.json`。
 - 不跨工作区生成或更新另一种 lockfile。
-- Go 版本固定为 `1.24.0`；Node.js 固定为 `22.13.0`。
-- 依赖或工具版本变更必须同步 `docs/superpowers/toolchain.md` 和对应证据。
-
-## 测试环境
-
-- 本地可做代码修改、静态分析、单元测试试验和临时环境验证。
-- 服务器集成测试的最终依据只能来自 ThinkPad 隔离环境。
-- ThinkPad 测试必须使用独立 Compose project、容器、网络、卷、端口和测试数据。
-- 不得停止、重启、覆盖或删除 ThinkPad 上现有服务和数据。
-- 不得对现有项目执行 `down`、`rm`、`volume prune` 或 `system prune`。
-- 无法确认资源归属、端口边界或清理范围时，停止操作并报告。
+- 固定版本以 `docs/superpowers/toolchain.md` 为准。
 
 ## 验证矩阵
 
-Web 修改至少运行与改动匹配的命令：
+Web：
 
 ```bash
 pnpm build
@@ -66,7 +57,7 @@ pnpm test
 pnpm lint
 ```
 
-Go 修改至少运行：
+Backend：
 
 ```bash
 cd backend
@@ -74,7 +65,7 @@ go test ./... -count=1
 go vet ./...
 ```
 
-移动端修改至少运行：
+Mobile：
 
 ```bash
 cd apps/mobile
@@ -83,13 +74,12 @@ npm run lint
 npm run typecheck
 ```
 
-契约、CI、Runbook 或交付修改按需运行：
+文档、契约或交付：
 
 ```bash
-scripts/check-openapi-generated.sh
-scripts/verify-openapi-mock.sh backend/api/openapi.yaml
-scripts/validate-ci-workflow.sh .github/workflows/ci.yml
+ruby scripts/test_u029_contract.rb
 scripts/validate-runbooks.sh docs/runbooks
+scripts/check-openapi-generated.sh
 scripts/authorization-audit.sh
 ruby docs/superpowers/scripts/validate-yaml-unique-keys.rb \
   docs/superpowers/agent-execution-manifest.yaml \
@@ -97,27 +87,23 @@ ruby docs/superpowers/scripts/validate-yaml-unique-keys.rb \
   docs/superpowers/contracts/openapi.yaml
 ```
 
-本地通过不得表述为 ThinkPad 集成测试通过；未运行、缺凭据或受外部资源阻断时必须
-明确标注验证边界。
+本机没有 Docker 时，不把本地 `go test ./...` 的环境失败写成代码失败；依赖 Docker/PostgreSQL 的最终结论来自 ThinkPad 隔离环境。
 
-## 进度与证据
+## ThinkPad 测试环境
 
-- Execution Unit 只有满足 manifest 的证据、提交锚点和 reviewer 条件后才能标记
-  `complete`。
-- Provider、真机、生产资源或独立 reviewer 缺失时使用 `blocked_external`，不得伪造
-  完成证据。
-- 每次变更状态时同步 execution units、manifest、evidence 和
-  `docs/superpowers/milestones.md`。
+- 部署手册：`docs/deployment.md`
+- SSH：`thinkpad`
+- 目录：`/root/aura-staging-20260719-01`
+- Compose project：`aura-staging`
+- Frontend：`13000`
+- API HTTP：`18080`
+- API HTTPS：`18443`
+
+只操作 `aura-staging` 资源。不得停止、删除或覆盖其他项目，不执行 `down`、`rm`、`volume prune` 或 `system prune`。
+
+## 安全
+
+- 真实凭据只通过服务器本地密钥文件或受管环境注入。
+- 密码、Token、私钥、Cookie、Webhook secret 和完整用户敏感数据不得进入回复、命令输出、文档、日志或 Git。
+- 部署、迁移、bootstrap、退款、DNS 修改和生产重启必须有明确授权。
 - 故障排查或处理记录使用中文标题，报告人为张碧垚。
-
-## 部署与安全
-
-- 生产部署、数据库迁移、DNS 修改、bootstrap、退款、商店提交和线上重启均需负责人
-  明确授权。
-- 操作前确认目标服务器、commit 或镜像 digest、备份、维护窗口和回滚入口。
-- 隔离演练使用 `infra/observability/production-acceptance-test.sh`，不得复用现有生产
-  Compose project。
-- 真实凭据只通过受管密钥或既有安全注入机制提供。
-- 密码、Token、私钥、Webhook secret、Cookie 和完整用户敏感数据不得进入代码、
-  日志、证据、文档、提交或回复。
-- 仓库中的 `.env.example` 和 `production.env.example` 只保留变量名与占位值。

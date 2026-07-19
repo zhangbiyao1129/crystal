@@ -18,7 +18,7 @@
 - 修改：`docs/superpowers/contracts/schema-contract.sql` — 限制审计 JSON 快照只保存脱敏字段。
 - 修改：`docs/superpowers/observability.md` — 审计访问、敏感字段、留存和验收规则。
 - 修改：`docs/superpowers/execution-units.yaml` — 将过期循环、认证首登、退款非法状态及审计脱敏测试纳入有归属的 unit。
-- 修改：`docs/superpowers/plans/2026-07-14-aura-full-product.md` — 与 unit Green 目标一致的实现与验收说明。
+- 修改：`docs/archive/2026-07-19-prototype/plans/2026-07-14-aura-full-product.md` — 与 unit Green 目标一致的实现与验收说明。
 - 修改：`docs/superpowers/templates/evidence.md` — 明确 unit evidence 与 phase 汇总 evidence 的不同来源。
 - 修改：`docs/superpowers/scripts/validate-native-online.rb` — 去除不可事后写入的 EAS metadata 订单断言，安全地向订单查询提供 token 和构建关联头。
 - 修改：`docs/superpowers/scripts/test_validate_native_online.rb` — 覆盖新的原生在线校验语义及不泄露 token 的调用方式。
@@ -79,7 +79,7 @@ NativeIsPhysical: { name: X-Native-Is-Physical, in: header, required: false, sch
 - 修改：`docs/superpowers/contracts/api-contract.md`
 - 修改：`docs/superpowers/contracts/checkout-state-machine.md`
 - 修改：`docs/superpowers/execution-units.yaml`
-- 修改：`docs/superpowers/plans/2026-07-14-aura-full-product.md`
+- 修改：`docs/archive/2026-07-19-prototype/plans/2026-07-14-aura-full-product.md`
 
 - [ ] **步骤 1：增加契约自检测试**
 
@@ -120,7 +120,7 @@ assert_includes units, "Test(ValidJWTCreatesLocalUser|RepeatedJWTDoesNotDuplicat
 - 修改：`docs/superpowers/observability.md`
 - 修改：`docs/superpowers/templates/evidence.md`
 - 修改：`docs/superpowers/execution-units.yaml`
-- 修改：`docs/superpowers/plans/2026-07-14-aura-full-product.md`
+- 修改：`docs/archive/2026-07-19-prototype/plans/2026-07-14-aura-full-product.md`
 
 - [ ] **步骤 1：增加文本契约自检测试**
 
