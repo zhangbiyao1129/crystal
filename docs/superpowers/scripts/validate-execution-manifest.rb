@@ -50,11 +50,14 @@ def path_allowed?(file, allowed_file)
 end
 
 def completion_attestation!(repo, evidence_commit, id)
-  stdout, stderr, status = Open3.capture3("git", "-C", repo, "rev-list", "--first-parent", "--parents", "#{evidence_commit}..HEAD")
+  resolved_commit, resolve_stderr, resolve_status = Open3.capture3("git", "-C", repo, "rev-parse", "--verify", "#{evidence_commit}^{commit}")
+  raise "#{id} evidence_commit cannot be resolved: #{resolve_stderr}" unless resolve_status.success?
+  evidence_commit_sha = resolved_commit.strip
+  stdout, stderr, status = Open3.capture3("git", "-C", repo, "rev-list", "--first-parent", "--parents", "#{evidence_commit_sha}..HEAD")
   raise "#{id} cannot determine completion attestation: #{stderr}" unless status.success?
   candidates = stdout.lines.each_with_object([]) do |line, matches|
     commit, *parents = line.split
-    matches << commit if parents == [evidence_commit]
+    matches << commit if parents == [evidence_commit_sha]
   end
   raise "#{id} evidence_commit must have exactly one single-parent completion attestation on HEAD first-parent chain" unless candidates.length == 1
   candidates.first
@@ -339,7 +342,7 @@ units.each do |unit|
       raise "#{id} implementation_commit precedes red_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", red_commit, implementation_commit, out: File::NULL, err: File::NULL)
       raise "#{id} implementation_commit must strictly follow red_commit" if red_commit == implementation_commit
       evidence_commit = unit.fetch("evidence_commit")
-      raise "#{id} evidence_commit is not a commit SHA" unless evidence_commit.match?(/\A[0-9a-f]{40}\z/)
+      raise "#{id} evidence_commit is not a commit SHA" unless evidence_commit.match?(/\A[0-9a-f]{7,40}\z/)
       raise "#{id} evidence_commit does not exist" unless system("git", "-C", repo_path, "cat-file", "-e", "#{evidence_commit}^{commit}", out: File::NULL, err: File::NULL)
       raise "#{id} evidence_commit precedes implementation_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", implementation_commit, evidence_commit, out: File::NULL, err: File::NULL)
       evidence_ledger = YAML.safe_load(committed_file!(repo_path, evidence_commit, baseline_units_path.relative_path_from(Pathname.new(repo_path)).to_s, id)).fetch("units")

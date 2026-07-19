@@ -187,7 +187,7 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     `git -C #{dir} rev-parse HEAD`.strip
   end
 
-  def build_complete_release_fixture(dir, evidence_product_change: false, evidence_shared_change: false, red_path: "red-test.txt", prepare: nil, red_command: "test -f fixture.txt || { echo fixture missing; exit 1; }", green_command: "test -f fixture.txt", red_assertion: "fixture missing")
+  def build_complete_release_fixture(dir, evidence_product_change: false, evidence_shared_change: false, red_path: "red-test.txt", prepare: nil, red_command: "test -f fixture.txt || { echo fixture missing; exit 1; }", green_command: "test -f fixture.txt", red_assertion: "fixture missing", short_evidence_anchor: false)
     system("git", "-C", dir, "branch", "-m", "feature/aura-product-fixture")
     if red_path != "red-test.txt" || prepare || red_command != "test -f fixture.txt || { echo fixture missing; exit 1; }" || green_command != "test -f fixture.txt"
       ledger_path = File.join(dir, "docs/superpowers/execution-units.yaml")
@@ -243,7 +243,7 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     File.write(result_path, JSON.generate(result))
     evidence_commit = commit_all(dir, "evidence anchor")
     ledger = YAML.load_file(ledger_path)
-    ledger["units"][0]["evidence_commit"] = evidence_commit
+    ledger["units"][0]["evidence_commit"] = short_evidence_anchor ? evidence_commit[0, 7] : evidence_commit
     ledger["units"][0]["status"] = "complete"
     File.write(ledger_path, ledger.to_yaml)
     manifest_path = File.join(dir, "docs/superpowers/agent-execution-manifest.yaml")
@@ -271,6 +271,14 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     with_fixture do |dir|
       red_command = "printf 'first\\nsecond\\n' >&2; exit 1"
       fixture = build_complete_release_fixture(dir, red_command: red_command, red_assertion: "first; second")
+      out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
+      assert status.success?, "stdout: #{out}\nstderr: #{err}"
+    end
+  end
+
+  def test_complete_release_fixture_accepts_short_evidence_anchor
+    with_fixture do |dir|
+      fixture = build_complete_release_fixture(dir, short_evidence_anchor: true)
       out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
       assert status.success?, "stdout: #{out}\nstderr: #{err}"
     end
