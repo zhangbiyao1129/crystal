@@ -866,4 +866,16 @@ func TestM4SQLWebhookAndRefundLifecycle(t *testing.T) {
 	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM outbox_jobs WHERE topic = 'refund.succeeded'"); got != 2 {
 		t.Fatalf("refund success outbox rows after reconciliation and webhook = %d, want 2", got)
 	}
+	if err := webhooks.Process(context.Background(), payment.Event{
+		ID: "evt_m4_refund_late_failed", Type: payment.EventRefundFailed, RefundID: webhookRefund.ID,
+		StripeRefundID: "re_m4_webhook", RawPayload: []byte(`{"type":"refund.failed","late":true}`),
+	}); err != nil {
+		t.Fatalf("process late refund failure webhook: %v", err)
+	}
+	if got := queryM4String(t, env.pool, "SELECT status::text FROM refunds WHERE public_id = $1", webhookRefund.ID); got != "succeeded" {
+		t.Fatalf("webhook refund status after late failure = %q, want succeeded", got)
+	}
+	if got := queryM4Int(t, env.pool, "SELECT count(*) FROM outbox_jobs WHERE topic = 'refund.failed'"); got != 0 {
+		t.Fatalf("refund failure outbox rows after late failure = %d, want 0", got)
+	}
 }

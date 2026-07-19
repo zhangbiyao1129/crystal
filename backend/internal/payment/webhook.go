@@ -342,7 +342,9 @@ func (s *SQLWebhookService) processSQLRefundEvent(ctx context.Context, tx pgx.Tx
 		return err
 	}
 	if event.Type == EventRefundFailed {
-		if status != RefundSucceeded {
+		if status == RefundSucceeded || status == RefundFailed {
+			// Terminal refund states ignore late or duplicate failure events.
+		} else {
 			if _, err := tx.Exec(ctx, `
 				UPDATE refunds
 				SET status = 'failed', updated_at = now()
@@ -350,13 +352,13 @@ func (s *SQLWebhookService) processSQLRefundEvent(ctx context.Context, tx pgx.Tx
 			`, refundInternalID); err != nil {
 				return err
 			}
-		}
-		refundPublicID, err := uuid.Parse(event.RefundID)
-		if err != nil {
-			return err
-		}
-		if err := insertPaymentAuditAndOutbox(ctx, tx, "refund.failed", "refund", refundPublicID, map[string]any{"status": "failed"}); err != nil {
-			return err
+			refundPublicID, err := uuid.Parse(event.RefundID)
+			if err != nil {
+				return err
+			}
+			if err := insertPaymentAuditAndOutbox(ctx, tx, "refund.failed", "refund", refundPublicID, map[string]any{"status": "failed"}); err != nil {
+				return err
+			}
 		}
 	} else if status != RefundSucceeded {
 		if _, err := tx.Exec(ctx, `
