@@ -8,16 +8,25 @@ export interface DesignRequest {
   createDesign: CreateDesign;
 }
 
-export interface DesignResponse {
-  data: Design;
+export interface ApiResponse<T> {
+  data: T;
   requestId: string;
 }
 
+export interface ApiRequestOptions {
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH';
+  path: string;
+  headers?: Record<string, string>;
+  idempotencyKey?: string;
+  body?: unknown;
+}
+
 export interface AuraApi {
-  createDesign(request: DesignRequest): Promise<DesignResponse>;
+  request<T>(options: ApiRequestOptions): Promise<ApiResponse<T>>;
+  createDesign(request: DesignRequest): Promise<ApiResponse<Design>>;
   updateDesign(
     request: DesignRequest & { id: string },
-  ): Promise<DesignResponse>;
+  ): Promise<ApiResponse<Design>>;
 }
 
 export interface ApiClientOptions {
@@ -35,35 +44,35 @@ function normalizeBaseUrl(baseUrl: string): string {
 }
 
 export function createApiClient({ baseUrl, getToken, fetchApi }: ApiClientOptions): AuraApi {
-  const request = async (
-    path: string,
-    method: 'POST' | 'PATCH',
-    idempotencyKey: string,
-    body: CreateDesign,
-  ): Promise<DesignResponse> => {
+  const request = async <T>({
+    path,
+    method,
+    headers: extraHeaders,
+    idempotencyKey,
+    body,
+  }: ApiRequestOptions): Promise<ApiResponse<T>> => {
     const token = await getToken();
     if (!token) {
       throw new UnauthenticatedError();
+    }
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      ...extraHeaders,
+    };
+    if (idempotencyKey) {
+      headers['Idempotency-Key'] = idempotencyKey;
+    }
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
     }
 
     const response = await (fetchApi ?? fetch)(
       `${normalizeBaseUrl(baseUrl)}${path}`,
       {
         method,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          'Idempotency-Key': idempotencyKey,
-        },
-        body: JSON.stringify({
-          bead_size_mm: body.beadSizeMm,
-          wrist_cm: body.wristCm,
-          items: body.items.map((item) => ({
-            stone_id: item.stoneId,
-            position: item.position,
-            bead_count: item.beadCount,
-          })),
-        }),
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
       },
     );
 
@@ -72,7 +81,7 @@ export function createApiClient({ baseUrl, getToken, fetchApi }: ApiClientOption
     }
 
     const envelope = (await response.json()) as {
-      data: Design;
+      data: T;
       request_id: string;
     };
     return {
@@ -82,14 +91,36 @@ export function createApiClient({ baseUrl, getToken, fetchApi }: ApiClientOption
   };
 
   return {
+    request,
     createDesign: (requestParameters) =>
-      request('/designs', 'POST', requestParameters.idempotencyKey, requestParameters.createDesign),
+      request<Design>({
+        path: '/designs',
+        method: 'POST',
+        idempotencyKey: requestParameters.idempotencyKey,
+        body: {
+          bead_size_mm: requestParameters.createDesign.beadSizeMm,
+          wrist_cm: requestParameters.createDesign.wristCm,
+          items: requestParameters.createDesign.items.map((item) => ({
+            stone_id: item.stoneId,
+            position: item.position,
+            bead_count: item.beadCount,
+          })),
+        },
+      }),
     updateDesign: (requestParameters) =>
-      request(
-        `/designs/${encodeURIComponent(requestParameters.id)}`,
-        'PATCH',
-        requestParameters.idempotencyKey,
-        requestParameters.createDesign,
-      ),
+      request<Design>({
+        path: `/designs/${encodeURIComponent(requestParameters.id)}`,
+        method: 'PATCH',
+        idempotencyKey: requestParameters.idempotencyKey,
+        body: {
+          bead_size_mm: requestParameters.createDesign.beadSizeMm,
+          wrist_cm: requestParameters.createDesign.wristCm,
+          items: requestParameters.createDesign.items.map((item) => ({
+            stone_id: item.stoneId,
+            position: item.position,
+            bead_count: item.beadCount,
+          })),
+        },
+      }),
   };
 }

@@ -2,11 +2,11 @@ import type { CreateDesign } from '../../../../src/api/generated/models/CreateDe
 import type { Design } from '../../../../src/api/generated/models/Design';
 
 import { UnauthenticatedError, type TokenProvider } from '../auth/session';
-import type { DesignRequest, DesignResponse } from '../../api/client';
+import type { ApiResponse, DesignRequest } from '../../api/client';
 
 export type DesignApi = {
-  createDesign(request: DesignRequest): Promise<DesignResponse>;
-  updateDesign(request: DesignRequest & { id: string }): Promise<DesignResponse>;
+  createDesign(request: DesignRequest): Promise<ApiResponse<Design>>;
+  updateDesign(request: DesignRequest & { id: string }): Promise<ApiResponse<Design>>;
 };
 export { UnauthenticatedError } from '../auth/session';
 export type { TokenProvider } from '../auth/session';
