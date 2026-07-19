@@ -7,8 +7,8 @@
 | 项目 | 当前状态 |
 |---|---|
 | 总进度 | 16 / 33 个 execution unit 已完成；M4 非支付代码验证完成，M5 U022/U022A/U023/U024 与 M6 U025/U026 非支付能力已验证 |
-| 当前里程碑 | M6：移动端与 Web 商业流程的非支付路径已验证 |
-| 当前工作 | U028 Compose/观测与 U029 本地 CI、授权审计、集成入口已验证；继续补 U030 manifest validator，外部部署/备份/provider 保持未执行 |
+| 当前里程碑 | M7：非支付交付门禁已验证，正式外部验收待资源 |
+| 当前工作 | U030 已补齐审计敏感字段测试、阶段证据格式和清单状态；代码与 ThinkPad 非支付验证继续保留，支付/provider/真机/备份/独立 reviewer 统一标为外部阻断 |
 | 最近通过门禁 | ThinkPad 整仓 Go 测试、M5 SQL 专项、Race 和 Vet 通过 |
 | 需要负责人介入 | 暂无。U003、U026 到期时需要原生设备与外部 provider 凭据 |
 
@@ -22,7 +22,7 @@
 | M4：下单、库存、支付与退款 | 库存预占、下单、支付 Webhook、订单、退款和履约 | U017、U017A、U018、U019、U020、U021 | 非支付路径已验证；真实支付待外部联调 |
 | M5：通知、存储、Worker 与后台 | 上传、Push、邮件、异步任务、管理后台与审计 | U022、U022A、U023、U024 | U022/U022A/U023/U024 非支付能力已验证，形式化 reviewer 仍待补齐 |
 | M6：移动端与 Web 联调 | 原生登录、设备证明、移动端支付、Web 商城流程 | U003、U025、U026、U027 | U025/U026/U027 非支付路径已验证；U003 待推进，U026/U027 外部验收待资源 |
-| M7：生产验收与交付 | 生产 Compose、备份恢复、监控、CI、Runbook、发布门禁 | U028、U029、U030 | U028/U029 非支付门禁已验证；备份、告警、实际 CI runner、U030 待推进 |
+| M7：生产验收与交付 | 生产 Compose、备份恢复、监控、CI、Runbook、发布门禁 | U028、U029、U030 | U028/U029 非支付门禁已验证；U030 清单门禁已推进，备份、告警、实际 CI runner 和正式 reviewer 仍受外部条件阻断 |
 
 ## 当前里程碑：M6 移动端与 Web 联调
 
@@ -49,7 +49,7 @@
 
 1. 继续推进 U026/U027：补真机 attestation、Push ticket/receipt、EAS build、Web 认证桥和 provider 登录矩阵；支付在线链路保持外部阻断。
 2. 具备真实 provider 与真机后，补 R2、Expo、App Attest、Play Integrity 和支付在线验收。
-3. 推进 U030 执行清单 validator 与最终证据汇总；实际 CI runner、备份恢复、部署/回滚和 provider/真机资源仍需外部验收后，再补齐全部形式化 completion attestation。
+3. 继续执行 U030 清单 validator 与最终证据汇总；实际 CI runner、备份恢复、部署/回滚和 provider/真机资源仍需外部验收后，再补齐全部形式化 completion attestation。
 
 ### 已交付能力
 
