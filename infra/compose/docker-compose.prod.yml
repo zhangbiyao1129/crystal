@@ -72,6 +72,13 @@ services:
 
   caddy:
     image: caddy:2.10-alpine
+    environment:
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      NO_PROXY: api,localhost,127.0.0.1
+      http_proxy: ""
+      https_proxy: ""
+      no_proxy: api,localhost,127.0.0.1
     ports:
       - "${AURA_HTTP_PORT:-8080}:80"
     volumes:
