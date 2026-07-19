@@ -7,8 +7,8 @@
 | 项目 | 当前状态 |
 |---|---|
 | 总进度 | 16 / 33 个 execution unit 已完成；M4 非支付代码验证完成，M5 U022/U022A/U023/U024 与 M6 U025/U026 非支付能力已验证 |
-| 当前里程碑 | M6：认证、attestation、购物袋、订单与 Push 客户端非支付路径已验证 |
-| 当前工作 | 继续补 U026 的外部原生验收边界，并推进 U027 Web 共享客户端；真实支付和 provider 保持未执行 |
+| 当前里程碑 | M6：移动端与 Web 商业流程的非支付路径已验证 |
+| 当前工作 | 收尾 U026/U027 的外部认证、原生和 provider 验收边界，并推进 U028 生产 Compose 与可观测性门禁 |
 | 最近通过门禁 | ThinkPad 整仓 Go 测试、M5 SQL 专项、Race 和 Vet 通过 |
 | 需要负责人介入 | 暂无。U003、U026 到期时需要原生设备与外部 provider 凭据 |
 
@@ -21,7 +21,7 @@
 | M3：商品设计、报价与购物车 | 商品选择、设计保存、报价快照、购物车 | U013、U014、U015、U016 | 已完成 |
 | M4：下单、库存、支付与退款 | 库存预占、下单、支付 Webhook、订单、退款和履约 | U017、U017A、U018、U019、U020、U021 | 非支付路径已验证；真实支付待外部联调 |
 | M5：通知、存储、Worker 与后台 | 上传、Push、邮件、异步任务、管理后台与审计 | U022、U022A、U023、U024 | U022/U022A/U023/U024 非支付能力已验证，形式化 reviewer 仍待补齐 |
-| M6：移动端与 Web 联调 | 原生登录、设备证明、移动端支付、Web 商城流程 | U003、U025、U026、U027 | U025/U026 非支付路径已验证；U003/U027 待推进，U026 外部验收待资源 |
+| M6：移动端与 Web 联调 | 原生登录、设备证明、移动端支付、Web 商城流程 | U003、U025、U026、U027 | U025/U026/U027 非支付路径已验证；U003 待推进，U026/U027 外部验收待资源 |
 | M7：生产验收与交付 | 生产 Compose、备份恢复、监控、CI、Runbook、发布门禁 | U028、U029、U030 | 未开始 |
 
 ## 当前里程碑：M6 移动端与 Web 联调
@@ -40,13 +40,14 @@
 - 所有 M5 写入接口已补事务幂等；ThinkPad `go test ./... -count=1`、Race 和 Vet 均通过。
 - U024 管理后台后端已接入角色变更、审计列表、订单状态、商品价格和 US 运费原子操作；前端已提供五个可渲染运营页面。
 - U025/U026 移动端已接入 Clerk 状态桥、设计保存、attestation、购物袋、原生订单、Push token 和支付未配置阻断；Web export 与原生验证脚本通过。
+- U027 Web 已接入共享 API 客户端和商业流程控制器；本地 mock server 行为测试、Web build、渲染测试、lint 与 ThinkPad 后端整仓回归通过。
 - 真实 R2、Expo Push、Apple App Attest 和 Google Play Integrity 未执行；形式化 completion attestation 仍保持待独立 reviewer。
 
 ### 接下来顺序
 
-1. 继续推进 U026：补真机 attestation、Push ticket/receipt、EAS build 和 provider 登录矩阵；支付在线链路保持外部阻断。
+1. 继续推进 U026/U027：补真机 attestation、Push ticket/receipt、EAS build、Web 认证桥和 provider 登录矩阵；支付在线链路保持外部阻断。
 2. 具备真实 provider 与真机后，补 R2、Expo、App Attest、Play Integrity 和支付在线验收。
-3. 推进 U027 Web 共享客户端和商城行为测试；有独立 reviewer 提交链后，再补齐 U022A/U023/U024/U025/U026 的形式化 completion attestation。
+3. 推进 U028 生产 Compose、备份恢复、监控和故障注入；有独立 reviewer 提交链后，再补齐 U022A/U023/U024/U025/U026/U027 的形式化 completion attestation。
 
 ### 已交付能力
 
