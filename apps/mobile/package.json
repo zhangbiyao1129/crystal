@@ -10,7 +10,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "test": "jest",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .expo --rule \"@typescript-eslint/no-unused-expressions:off\"",
+    "lint": "ESLINT_USE_FLAT_CONFIG=false eslint . --ignore-pattern dist --ignore-pattern .expo --rule \"@typescript-eslint/no-unused-expressions:off\"",
     "typecheck": "tsc --noEmit"
   },
   "jest": {

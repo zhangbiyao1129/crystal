@@ -15,7 +15,6 @@ export function HelloWave() {
 
   useEffect(() => {
     // Reanimated shared values are intentionally mutated to start the animation.
-    // eslint-disable-next-line react-hooks/immutability
     rotationAnimation.value = withRepeat(
       withSequence(withTiming(25, { duration: 150 }), withTiming(0, { duration: 150 })),
       4 // Run the animation 4 times
