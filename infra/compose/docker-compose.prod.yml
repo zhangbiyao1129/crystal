@@ -28,7 +28,7 @@ services:
     command:
       - |
         for migration in /migrations/*.sql; do
-          echo "applying $(basename "$migration")"
+          echo "applying $$(basename "$$migration")"
           psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$$migration"
         done
     networks: [backend]
