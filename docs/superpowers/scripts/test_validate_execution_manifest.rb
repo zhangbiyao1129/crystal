@@ -187,7 +187,7 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     `git -C #{dir} rev-parse HEAD`.strip
   end
 
-  def build_complete_release_fixture(dir, evidence_product_change: false, evidence_shared_change: false, red_path: "red-test.txt", prepare: nil, red_command: "test -f fixture.txt || { echo fixture missing; exit 1; }", green_command: "test -f fixture.txt", red_assertion: "fixture missing", short_evidence_anchor: false)
+  def build_complete_release_fixture(dir, evidence_product_change: false, evidence_shared_change: false, red_path: "red-test.txt", prepare: nil, red_command: "test -f fixture.txt || { echo fixture missing; exit 1; }", green_command: "test -f fixture.txt", red_assertion: "fixture missing", short_evidence_anchor: false, legacy_reviewer_reference: false)
     system("git", "-C", dir, "branch", "-m", "feature/aura-product-fixture")
     if red_path != "red-test.txt" || prepare || red_command != "test -f fixture.txt || { echo fixture missing; exit 1; }" || green_command != "test -f fixture.txt"
       ledger_path = File.join(dir, "docs/superpowers/execution-units.yaml")
@@ -239,7 +239,11 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     review_commit = `git -C #{dir} rev-parse HEAD`.strip
     result_path = File.join(dir, "docs/evidence/results/U001.json")
     result = JSON.parse(File.read(result_path))
-    result["reviewer_commit"] = review_commit
+    result["reviewer_commit"] = if legacy_reviewer_reference
+                                  "#{review_commit[0, 7]}#{'0' * 33}"
+                                else
+                                  review_commit
+                                end
     File.write(result_path, JSON.generate(result))
     evidence_commit = commit_all(dir, "evidence anchor")
     ledger = YAML.load_file(ledger_path)
@@ -279,6 +283,14 @@ class ManifestValidatorBehaviorTest < Minitest::Test
   def test_complete_release_fixture_accepts_short_evidence_anchor
     with_fixture do |dir|
       fixture = build_complete_release_fixture(dir, short_evidence_anchor: true)
+      out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
+      assert status.success?, "stdout: #{out}\nstderr: #{err}"
+    end
+  end
+
+  def test_complete_release_fixture_accepts_legacy_reviewer_prefix
+    with_fixture do |dir|
+      fixture = build_complete_release_fixture(dir, legacy_reviewer_reference: true)
       out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
       assert status.success?, "stdout: #{out}\nstderr: #{err}"
     end

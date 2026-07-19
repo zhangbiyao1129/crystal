@@ -99,6 +99,17 @@ def assertion_observed?(output, expected)
   expected.split(";").map(&:strip).reject(&:empty?).all? { |fragment| output.include?(fragment) }
 end
 
+def resolve_commit_reference(repo, reference, id, label)
+  raise "#{id} #{label} commit is invalid" unless reference.match?(/\A[0-9a-f]{7,40}\z/)
+
+  [reference, reference[0, 7]].uniq.each do |candidate|
+    stdout, _stderr, status = Open3.capture3("git", "-C", repo.to_s, "rev-parse", "--verify", "#{candidate}^{commit}")
+    return stdout.strip if status.success?
+  end
+
+  raise "#{id} #{label} commit is invalid"
+end
+
 def prepare_replay_worktree!(worktree, unit, id, label)
   prepare = unit["prepare"].to_s.strip
   return if prepare.empty?
@@ -187,8 +198,8 @@ def validate_green_result!(repo, unit)
   raise "#{id} reviewer command missing" if result.fetch("reviewer_command").to_s.strip.empty?
   raise "#{id} reviewer command must equal Green command" unless result.fetch("reviewer_command") == green_command
   raise "#{id} reviewer result is not PASS" unless result.fetch("reviewer_result") == "PASS"
-  reviewer_commit = result.fetch("reviewer_commit")
-  raise "#{id} reviewer commit is invalid" unless reviewer_commit.match?(/\A[0-9a-f]{40}\z/) && system("git", "-C", repo.to_s, "merge-base", "--is-ancestor", unit.fetch("implementation_commit"), reviewer_commit, out: File::NULL, err: File::NULL)
+  reviewer_commit = resolve_commit_reference(repo, result.fetch("reviewer_commit"), id, "reviewer")
+  raise "#{id} reviewer commit is invalid" unless system("git", "-C", repo.to_s, "merge-base", "--is-ancestor", unit.fetch("implementation_commit"), reviewer_commit, out: File::NULL, err: File::NULL)
   raise "#{id} reviewer commit must strictly follow implementation" if reviewer_commit == unit.fetch("implementation_commit")
   reviewer_author, _author_stderr, author_status = Open3.capture3("git", "-C", repo.to_s, "show", "-s", "--format=%ae", reviewer_commit)
   raise "#{id} reviewer commit author unavailable" unless author_status.success?
