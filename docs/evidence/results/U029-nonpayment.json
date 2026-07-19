@@ -1,0 +1,43 @@
+{
+  "unit_id": "U029",
+  "status": "verified_nonpayment",
+  "tested_commit": "10ba562",
+  "commands": [
+    {
+      "name": "u029_contract",
+      "command": "ruby scripts/test_u029_contract.rb",
+      "exit_code": 0,
+      "runs": 3,
+      "assertions": 36
+    },
+    {
+      "name": "ci_validator",
+      "command": "scripts/validate-ci-workflow.sh .github/workflows/ci.yml",
+      "exit_code": 0
+    },
+    {
+      "name": "runbook_validator",
+      "command": "scripts/validate-runbooks.sh docs/runbooks",
+      "exit_code": 0
+    },
+    {
+      "name": "authorization_audit",
+      "command": "scripts/authorization-audit.sh",
+      "exit_code": 0,
+      "thinkpad": "passed"
+    },
+    {
+      "name": "integration_entrypoint",
+      "command": "scripts/run-integration-tests.sh",
+      "exit_code": 0,
+      "thinkpad_seconds": 107.514
+    }
+  ],
+  "external": {
+    "github_actions_runner": "not_run",
+    "production_deploy": "not_run",
+    "production_rollback": "not_run",
+    "production_restore": "not_run"
+  },
+  "formal_attestation": "pending_independent_reviewer"
+}
