@@ -26,6 +26,7 @@ import (
 	"github.com/zhangxiuzi/crystal/backend/internal/order"
 	"github.com/zhangxiuzi/crystal/backend/internal/payment"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/observability"
 	platformattestation "github.com/zhangxiuzi/crystal/backend/internal/platform/providers/attestation"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/providers/storage"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/providers/tax"
@@ -38,7 +39,11 @@ func main() {
 		address = ":8080"
 	}
 
+	metrics := observability.NewRegistry()
 	handler := httpx.NewRouter()
+	var readiness httpx.ReadinessCheck = func(context.Context) error {
+		return fmt.Errorf("database is not configured")
+	}
 	if databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL")); databaseURL != "" {
 		ctx := context.Background()
 		pool, err := pgxpool.New(ctx, databaseURL)
@@ -50,6 +55,9 @@ func main() {
 			log.Fatalf("database ping: %v", err)
 		}
 		defer pool.Close()
+		readiness = func(ctx context.Context) error {
+			return pool.Ping(ctx)
+		}
 
 		publicKey, err := jwtPublicKeyFromEnv()
 		if err != nil {
@@ -58,6 +66,7 @@ func main() {
 		}
 		handler = newM4RouterWithPool(pool, publicKey)
 	}
+	handler = metrics.Middleware(httpx.WithOperationalEndpoints(handler, readiness, metrics.Handler()))
 
 	log.Printf("AURA API listening on %s", address)
 	if err := http.ListenAndServe(address, handler); err != nil {

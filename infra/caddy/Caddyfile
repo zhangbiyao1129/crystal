@@ -1,0 +1,6 @@
+:80 {
+    @metrics path /metrics
+    respond @metrics 404
+
+    reverse_proxy api:8080
+}

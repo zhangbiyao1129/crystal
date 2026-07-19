@@ -1,10 +1,13 @@
 package httpx
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/observability"
 )
 
 func TestHealthz(t *testing.T) {
@@ -30,5 +33,31 @@ func TestHealthz(t *testing.T) {
 	}
 	if body.Status != "ok" {
 		t.Fatalf("status body = %q, want ok", body.Status)
+	}
+}
+
+func TestOperationalEndpointsExposeReadinessAndMetrics(t *testing.T) {
+	t.Parallel()
+
+	registry := observability.NewRegistry()
+
+	handler := WithOperationalEndpoints(
+		http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			response.WriteHeader(http.StatusNoContent)
+		}),
+		func(_ context.Context) error { return nil },
+		registry.Handler(),
+	)
+
+	readyResponse := httptest.NewRecorder()
+	handler.ServeHTTP(readyResponse, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if readyResponse.Code != http.StatusOK {
+		t.Fatalf("readyz status = %d, want 200", readyResponse.Code)
+	}
+
+	metricsResponse := httptest.NewRecorder()
+	handler.ServeHTTP(metricsResponse, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if metricsResponse.Code != http.StatusOK {
+		t.Fatalf("metrics status = %d, want 200", metricsResponse.Code)
 	}
 }
