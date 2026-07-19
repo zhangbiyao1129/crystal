@@ -22,28 +22,33 @@ func SignBody(body []byte, secret string, timestamp int64) string {
 
 func VerifySignature(body []byte, header, secret string, now int64) error {
 	var timestamp int64
-	var signature string
+	signatures := make([]string, 0, 1)
 	for _, part := range strings.Split(header, ",") {
-		key, value, ok := strings.Cut(part, "=")
+		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if !ok {
 			continue
 		}
+		value = strings.TrimSpace(value)
 		switch key {
 		case "t":
 			timestamp, _ = strconv.ParseInt(value, 10, 64)
 		case "v1":
-			signature = value
+			if value != "" {
+				signatures = append(signatures, value)
+			}
 		}
 	}
-	if timestamp == 0 || signature == "" || abs(now-timestamp) > 300 {
+	if timestamp == 0 || len(signatures) == 0 || abs(now-timestamp) > 300 {
 		return ErrInvalidSignature
 	}
 	expected := SignBody(body, secret, timestamp)
 	_, expectedSignature, _ := strings.Cut(expected, "v1=")
-	if !hmac.Equal([]byte(signature), []byte(expectedSignature)) {
-		return ErrInvalidSignature
+	for _, signature := range signatures {
+		if hmac.Equal([]byte(signature), []byte(expectedSignature)) {
+			return nil
+		}
 	}
-	return nil
+	return ErrInvalidSignature
 }
 
 func abs(value int64) int64 {

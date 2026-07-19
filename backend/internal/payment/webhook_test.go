@@ -2,6 +2,8 @@ package payment
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -138,5 +140,16 @@ func TestStripeSignatureUsesRawBody(t *testing.T) {
 	}
 	if err := VerifySignature([]byte(`{"type":"payment_intent.succeeded","id":"evt_1"}`), header, "whsec_test", 100); !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("rewritten body error = %v, want ErrInvalidSignature", err)
+	}
+}
+
+func TestStripeSignatureAcceptsAnyValidV1Signature(t *testing.T) {
+	body := []byte(`{"id":"evt_1","type":"payment_intent.succeeded"}`)
+	valid := SignBody(body, "whsec_test", 100)
+	_, signature, _ := strings.Cut(valid, "v1=")
+	header := fmt.Sprintf("t=100, v1=%s, v1=invalid", signature)
+
+	if err := VerifySignature(body, header, "whsec_test", 100); err != nil {
+		t.Fatalf("verify rotated signature header: %v", err)
 	}
 }
