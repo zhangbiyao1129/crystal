@@ -88,8 +88,8 @@ tasks:
     depends_on: [T00, T06]
     status: planned
     plan_section: "阶段 T07：Expo App 与现有 Web 联调"
-    required_evidence: [ios_login_probe, android_login_probe, mobile_auth_design, clerk_dependency_lock, mobile_attestation, mobile_checkout, stripe_dependency_lock, notification_dependency_lock, push_token_registration, ios_flow, android_flow, native_build_artifacts, native_online_verification, web_flow, web_tests]
-    evidence_from_units: {ios_login_probe: U003, android_login_probe: U003, mobile_auth_design: U025, clerk_dependency_lock: U025, mobile_attestation: U026, mobile_checkout: U026, stripe_dependency_lock: U026, notification_dependency_lock: U026, push_token_registration: U026, ios_flow: U026, android_flow: U026, native_build_artifacts: U026, native_online_verification: U026, web_flow: U027, web_tests: U027}
+    required_evidence: [ios_login_probe, android_login_probe, mobile_auth_design, clerk_dependency_lock, mobile_web_export, mobile_attestation, mobile_checkout, stripe_dependency_lock, notification_dependency_lock, push_token_registration, ios_flow, android_flow, native_build_artifacts, native_online_verification, web_flow, web_tests, web_build, web_backend_regression]
+    evidence_from_units: {ios_login_probe: U003, android_login_probe: U003, mobile_auth_design: U025, clerk_dependency_lock: U025, mobile_web_export: U025, mobile_attestation: U026, mobile_checkout: U026, stripe_dependency_lock: U026, notification_dependency_lock: U026, push_token_registration: U026, ios_flow: U026, android_flow: U026, native_build_artifacts: U026, native_online_verification: U026, web_flow: U027, web_tests: U027, web_build: U027, web_backend_regression: U027}
   - id: T08
     title: Production-like deployment and recovery
     depends_on: [T07]
