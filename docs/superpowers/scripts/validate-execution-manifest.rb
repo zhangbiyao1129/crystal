@@ -120,6 +120,20 @@ def prepare_replay_worktree!(worktree, unit, id, label)
   raise "#{id} #{label} dependency preparation failed: #{stdout}#{stderr}"
 end
 
+def activation_contract_unit(repo, unit, ledger_relative_path)
+  active_from_commit = unit["active_from_commit"].to_s
+  return unless active_from_commit.match?(/\A[0-9a-f]{7,40}\z/)
+
+  stdout, _stderr, status = Open3.capture3(
+    "git", "-C", repo, "show", "#{active_from_commit}:#{ledger_relative_path}"
+  )
+  return unless status.success?
+
+  YAML.safe_load(stdout).fetch("units").find { |candidate| candidate.fetch("id") == unit.fetch("id") }
+rescue KeyError, Psych::Exception
+  nil
+end
+
 def replay_command_at_commit!(repo, unit, commit, command, expected_success, label, expected_exit_code = nil, expected_output = nil)
   id = unit.fetch("id")
   Dir.mktmpdir("aura-#{label.downcase}-#{id}-") do |temporary_root|
@@ -283,7 +297,7 @@ end
 if execution_started
   branch_stdout, branch_stderr, branch_status = Open3.capture3("git", "-C", repo.to_s, "branch", "--show-current")
   raise "cannot determine current branch: #{branch_stderr}" unless branch_status.success?
-  raise "current branch does not match #{manifest.fetch("branch_prefix")}" unless branch_stdout.strip.start_with?(manifest.fetch("branch_prefix"))
+    raise "current branch does not match #{manifest.fetch("branch_prefix")}" unless branch_stdout.strip.start_with?(manifest.fetch("branch_prefix"))
   status_stdout, status_stderr, status_status = Open3.capture3("git", "-C", repo.to_s, "status", "--porcelain")
   raise "cannot inspect worktree: #{status_stderr}" unless status_status.success?
   raise "execution validation requires a clean worktree" unless status_stdout.empty?
@@ -295,8 +309,15 @@ units.each do |unit|
   anchor_old = baseline_units.find { |prior| prior.fetch("id") == id }
   if transition_old
     if transition_old.fetch("status") != "planned"
+      activation_snapshot = activation_contract_unit(
+        repo.to_s,
+        unit,
+        baseline_units_path.relative_path_from(repo).to_s
+      )
       %w[id phase depends_on files red_files prepare red red_command implement green evidence].each do |field|
-        raise "#{id} changes frozen execution contract field #{field}" unless unit[field].to_s == transition_old[field].to_s
+        next if unit[field].to_s == transition_old[field].to_s
+        restored = activation_snapshot && unit[field].to_s == activation_snapshot[field].to_s
+        raise "#{id} changes frozen execution contract field #{field}" unless restored
       end
     end
     raise "illegal unit status transition #{transition_old.fetch("status")} -> #{status} for #{id}" unless allowed_transitions.fetch(transition_old.fetch("status")).include?(status)

@@ -379,6 +379,26 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     end
   end
 
+  def test_active_fixture_allows_restoring_frozen_contract_to_activation_snapshot
+    with_fixture do |dir|
+      system("git", "-C", dir, "branch", "-m", "feature/aura-product-fixture")
+      planned_baseline = `git -C #{dir} rev-parse HEAD`.strip
+      activate_fixture(dir)
+      commit_all(dir, "activate")
+      ledger_path = File.join(dir, "docs/superpowers/execution-units.yaml")
+      ledger = YAML.load_file(ledger_path)
+      ledger["units"][0]["files"] << "drift.txt"
+      File.write(ledger_path, ledger.to_yaml)
+      commit_all(dir, "accidental contract drift")
+      ledger = YAML.load_file(ledger_path)
+      ledger["units"][0]["files"].delete("drift.txt")
+      File.write(ledger_path, ledger.to_yaml)
+      commit_all(dir, "restore activation contract")
+      out, err, status = run_validator(dir, base: planned_baseline)
+      assert status.success?, "stdout: #{out}\nstderr: #{err}"
+    end
+  end
+
   def test_active_fixture_rejects_missing_baseline_ledger
     with_fixture do |dir|
       system("git", "-C", dir, "branch", "-m", "feature/aura-product-fixture")
