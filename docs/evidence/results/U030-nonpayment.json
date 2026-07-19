@@ -1,0 +1,41 @@
+{
+  "unit_id": "U030",
+  "status": "verified_nonpayment",
+  "tested_commit": "194a28a",
+  "commands": [
+    {
+      "name": "manifest_validator_behavior",
+      "command": "ruby docs/superpowers/scripts/test_validate_execution_manifest.rb",
+      "exit_code": 0,
+      "runs": 33,
+      "assertions": 135
+    },
+    {
+      "name": "yaml_unique_keys",
+      "command": "ruby docs/superpowers/scripts/validate-yaml-unique-keys.rb docs/superpowers/agent-execution-manifest.yaml docs/superpowers/execution-units.yaml docs/superpowers/contracts/openapi.yaml",
+      "exit_code": 0
+    },
+    {
+      "name": "audit_sensitive_fields",
+      "command": "cd backend && go test ./tests/integration -run '^TestAuditLogRedactsSensitiveFields$' -count=1",
+      "exit_code": 0,
+      "thinkpad": "passed",
+      "seconds": 2.372
+    },
+    {
+      "name": "full_manifest_replay",
+      "command": "PATH=/root/aura-validation-bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin:$PATH ruby docs/superpowers/scripts/validate-execution-manifest.rb docs/superpowers/agent-execution-manifest.yaml",
+      "exit_code": 1,
+      "thinkpad": "blocked_at_U005_red_replay",
+      "reason": "historical Compose red replay timed out while downloading Go modules before health assertion"
+    }
+  ],
+  "external": {
+    "payment_provider": "not_available",
+    "native_devices": "not_available",
+    "backup_identity": "not_available",
+    "github_actions_runner": "not_run",
+    "independent_reviewer": "pending"
+  },
+  "formal_attestation": "pending_external_replay_and_independent_reviewer"
+}
