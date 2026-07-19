@@ -1,4 +1,4 @@
-:80 {
+{$AURA_PUBLIC_HOSTNAME} {
     @metrics path /metrics
     respond @metrics 404
 

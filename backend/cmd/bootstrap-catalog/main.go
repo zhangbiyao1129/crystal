@@ -21,8 +21,11 @@ func newV7() uuid.UUID {
 }
 
 func main() {
+	if os.Getenv("AURA_BOOTSTRAP_CONFIRM") != "bootstrap-catalog" {
+		log.Fatal("AURA_BOOTSTRAP_CONFIRM must equal bootstrap-catalog")
+	}
 	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
+	conn, err := pgx.Connect(ctx, strings.TrimSpace(os.Getenv("DATABASE_URL")))
 	if err != nil {
 		log.Fatalf("connect: %v", err)
 	}

@@ -74,7 +74,22 @@ func (e *bootstrapEnv) runBootstrap(cmdDir string) {
 	if out, err := run("docker", "cp", bin, e.container+":"+dst); err != nil {
 		e.t.Fatalf("cp %s: %v: %s", cmdDir, err, out)
 	}
-	if out, err := run("docker", "exec", "-e", "DATABASE_URL=postgres://aura:aura@localhost:5432/aura", e.container, dst); err != nil {
+	env := []string{"DATABASE_URL=postgres://aura:aura@localhost:5432/aura", "AURA_BOOTSTRAP_CONFIRM=" + cmdDir}
+	switch cmdDir {
+	case "bootstrap-admin":
+		env = append(env,
+			"AURA_BOOTSTRAP_ADMIN_CLERK_USER_ID=clerk-bootstrap-test",
+			"AURA_BOOTSTRAP_ADMIN_EMAIL=admin@example.test",
+		)
+	case "bootstrap-shipping-rate":
+		env = append(env, "AURA_BOOTSTRAP_SHIPPING_RATE_CENTS=1750")
+	}
+	args := []string{"exec"}
+	for _, value := range env {
+		args = append(args, "-e", value)
+	}
+	args = append(args, e.container, dst)
+	if out, err := run("docker", args...); err != nil {
 		e.t.Fatalf("run %s: %v: %s", cmdDir, err, out)
 	}
 }
@@ -94,6 +109,12 @@ func TestBootstrapAdmin(t *testing.T) {
 	if got := e.queryScalar("SELECT count(*) FROM users WHERE role='admin'"); got != "1" {
 		t.Fatalf("admin count = %s, want 1 (idempotent)", got)
 	}
+	if got := e.queryScalar("SELECT clerk_user_id FROM users WHERE role='admin'"); got != "clerk-bootstrap-test" {
+		t.Fatalf("admin clerk_user_id = %s, want clerk-bootstrap-test", got)
+	}
+	if got := e.queryScalar("SELECT email FROM users WHERE role='admin'"); got != "admin@example.test" {
+		t.Fatalf("admin email = %s, want admin@example.test", got)
+	}
 }
 
 func TestBootstrapShippingRate(t *testing.T) {
@@ -102,6 +123,9 @@ func TestBootstrapShippingRate(t *testing.T) {
 	e.runBootstrap("bootstrap-shipping-rate") // 幂等
 	if got := e.queryScalar("SELECT count(*) FROM shipping_rates WHERE country='US' AND active"); got != "1" {
 		t.Fatalf("active US shipping rate count = %s, want 1 (idempotent)", got)
+	}
+	if got := e.queryScalar("SELECT amount_cents FROM shipping_rates WHERE country='US' AND active"); got != "1750" {
+		t.Fatalf("active US shipping rate = %s, want 1750", got)
 	}
 }
 
@@ -137,4 +161,3 @@ func runInput(input []byte, name string, args ...string) ([]byte, error) {
 	c.Stdin = bytes.NewReader(input)
 	return c.CombinedOutput()
 }
-

@@ -33,6 +33,47 @@ services:
         done
     networks: [backend]
 
+  bootstrap-admin:
+    profiles: ["bootstrap"]
+    build:
+      context: ../..
+      dockerfile: backend/Dockerfile
+      target: runtime
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+    command: ["/bootstrap-admin"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-aura}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-aura}?sslmode=disable
+      AURA_BOOTSTRAP_CONFIRM: ${AURA_BOOTSTRAP_CONFIRM:-}
+      AURA_BOOTSTRAP_ADMIN_CLERK_USER_ID: ${AURA_BOOTSTRAP_ADMIN_CLERK_USER_ID:-}
+      AURA_BOOTSTRAP_ADMIN_EMAIL: ${AURA_BOOTSTRAP_ADMIN_EMAIL:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend]
+
+  bootstrap-shipping-rate:
+    profiles: ["bootstrap"]
+    build:
+      context: ../..
+      dockerfile: backend/Dockerfile
+      target: runtime
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+    command: ["/bootstrap-shipping-rate"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-aura}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-aura}?sslmode=disable
+      AURA_BOOTSTRAP_CONFIRM: ${AURA_BOOTSTRAP_CONFIRM:-}
+      AURA_BOOTSTRAP_SHIPPING_RATE_CENTS: ${AURA_BOOTSTRAP_SHIPPING_RATE_CENTS:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend]
+
   api:
     build:
       context: ../..
@@ -46,6 +87,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-aura}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-aura}?sslmode=disable
       AURA_R2_PUBLIC_BASE_URL: ${AURA_R2_PUBLIC_BASE_URL:-https://assets.example.invalid}
       AURA_JWT_PUBLIC_KEY_PEM: ${AURA_JWT_PUBLIC_KEY_PEM:-}
+      AURA_STRIPE_WEBHOOK_SECRET: ${AURA_STRIPE_WEBHOOK_SECRET:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -62,6 +104,10 @@ services:
       context: ../..
       dockerfile: backend/Dockerfile
       target: runtime
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
     command: ["/worker"]
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-aura}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-aura}?sslmode=disable
@@ -73,6 +119,7 @@ services:
   caddy:
     image: caddy:2.10-alpine
     environment:
+      AURA_PUBLIC_HOSTNAME: ${AURA_PUBLIC_HOSTNAME:-:80}
       HTTP_PROXY: ""
       HTTPS_PROXY: ""
       NO_PROXY: api,localhost,127.0.0.1
@@ -80,7 +127,8 @@ services:
       https_proxy: ""
       no_proxy: api,localhost,127.0.0.1
     ports:
-      - "${AURA_HTTP_PORT:-8080}:80"
+      - "${AURA_HTTP_PORT:-80}:80"
+      - "${AURA_HTTPS_PORT:-443}:443"
     volumes:
       - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

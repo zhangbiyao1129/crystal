@@ -19,14 +19,14 @@
 | Prism CLI | `@stoplight/prism-cli@5.12.0` | `npm exec --yes --package=@stoplight/prism-cli@5.12.0 prism -- --version` | OpenAPI 契约回放 |
 | Go 构建镜像 | `golang:1.24.0-alpine3.21` | `docker image inspect` | API 与 Worker 编译 |
 | 运行时镜像 | `gcr.io/distroless/static-debian12:nonroot` | `docker image inspect` | 非 root Go 运行时 |
-| Caddy | `caddy:2.9.1-alpine` | `caddy version` | TLS 反向代理 |
+| Caddy | `caddy:2.10-alpine` | `caddy version` | TLS 反向代理 |
 
 ## 初始化命令
 
 ```bash
 node --version
 go version
-docker compose version
+docker compose version || docker-compose version
 cd /Users/kanyun/zhangxiuzi/crystal && pnpm install --frozen-lockfile
 cd backend && go mod download
 cd ../apps/mobile && npm ci

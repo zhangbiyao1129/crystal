@@ -30,7 +30,18 @@
    infra/observability/production-acceptance-test.sh
    ```
 
-3. 经负责人确认后，在目标服务器拉取已批准的镜像 digest，使用生产环境变量启动 Compose。不得在未确认的服务器执行部署、迁移或重启。
+3. 首次初始化仅在负责人确认后执行 bootstrap profile。管理员和运费参数必须通过受管环境变量注入：
+
+   ```bash
+   docker compose --profile bootstrap \
+     --env-file infra/compose/production.env \
+     -f infra/compose/docker-compose.prod.yml run --rm bootstrap-admin
+   docker compose --profile bootstrap \
+     --env-file infra/compose/production.env \
+     -f infra/compose/docker-compose.prod.yml run --rm bootstrap-shipping-rate
+   ```
+
+4. 经负责人确认后，在目标服务器拉取已批准的镜像 digest，使用生产环境变量启动 Compose。不得在未确认的服务器执行部署、迁移或重启。
 
 ## 验证
 
