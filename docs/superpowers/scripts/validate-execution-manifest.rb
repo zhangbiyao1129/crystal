@@ -330,7 +330,7 @@ units.each do |unit|
       raise "#{id} active_from_commit precedes dependency #{dependency} completion" unless system("git", "-C", repo.to_s, "merge-base", "--is-ancestor", dependency_completion, active_from_commit, out: File::NULL, err: File::NULL)
     end
     sha = unit.fetch("active_from_commit").to_s
-    raise "#{id} active_from_commit is not a commit SHA" unless sha.match?(/\A[0-9a-f]{40}\z/)
+    raise "#{id} active_from_commit is not a commit SHA" unless sha.match?(/\A[0-9a-f]{7,40}\z/)
     raise "#{id} active_from_commit does not exist" unless system("git", "-C", manifest_path.dirname.join("..", "..").cleanpath.to_s, "cat-file", "-e", "#{sha}^{commit}", out: File::NULL, err: File::NULL)
     if status == "complete"
       implementation_commit = unit.fetch("implementation_commit").to_s
