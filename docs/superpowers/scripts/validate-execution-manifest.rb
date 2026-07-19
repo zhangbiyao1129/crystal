@@ -92,6 +92,10 @@ def replay_command(command)
   end
 end
 
+def assertion_observed?(output, expected)
+  expected.split(";").map(&:strip).reject(&:empty?).all? { |fragment| output.include?(fragment) }
+end
+
 def prepare_replay_worktree!(worktree, unit, id, label)
   prepare = unit["prepare"].to_s.strip
   return if prepare.empty?
@@ -117,7 +121,7 @@ def replay_command_at_commit!(repo, unit, commit, command, expected_success, lab
       raise "#{id} #{label} command replay had unexpected exit at #{commit}" unless valid
       raise "#{id} #{label} exit code differs" if expected_exit_code && command_status.exitstatus != expected_exit_code
       combined_output = "#{command_stdout}#{command_stderr}"
-      raise "#{id} #{label} assertion not observed" if expected_output && !combined_output.include?(expected_output)
+      raise "#{id} #{label} assertion not observed" if expected_output && !assertion_observed?(combined_output, expected_output)
     ensure
       _remove_stdout, _remove_stderr, remove_status = Open3.capture3("git", "-C", repo.to_s, "worktree", "remove", "--force", worktree)
       unless remove_status.success?

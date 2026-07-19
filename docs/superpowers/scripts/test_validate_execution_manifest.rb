@@ -187,9 +187,9 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     `git -C #{dir} rev-parse HEAD`.strip
   end
 
-  def build_complete_release_fixture(dir, evidence_product_change: false, evidence_shared_change: false, red_path: "red-test.txt", prepare: nil, red_command: "test -f fixture.txt || { echo fixture missing; exit 1; }", green_command: "test -f fixture.txt")
+  def build_complete_release_fixture(dir, evidence_product_change: false, evidence_shared_change: false, red_path: "red-test.txt", prepare: nil, red_command: "test -f fixture.txt || { echo fixture missing; exit 1; }", green_command: "test -f fixture.txt", red_assertion: "fixture missing")
     system("git", "-C", dir, "branch", "-m", "feature/aura-product-fixture")
-    if red_path != "red-test.txt" || prepare
+    if red_path != "red-test.txt" || prepare || red_command != "test -f fixture.txt || { echo fixture missing; exit 1; }" || green_command != "test -f fixture.txt"
       ledger_path = File.join(dir, "docs/superpowers/execution-units.yaml")
       ledger = YAML.load_file(ledger_path)
       ledger["units"][0]["red_files"] = [File.dirname(red_path)] if red_path != "red-test.txt"
@@ -227,7 +227,7 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     File.write(File.join(dir, "docs/evidence/U001.md"), evidence)
     File.write(File.join(dir, "fixture.txt"), "changed during evidence") if evidence_product_change
     File.write(File.join(dir, "shared.lock"), "shared dependency state") if evidence_shared_change
-    File.write(File.join(dir, "docs/evidence/results/U001.json"), JSON.generate({ unit_id: "U001", red_command: red_command, red_exit_code: 1, red_assertion: "fixture missing", green_command: green_command, command_sha256: Digest::SHA256.hexdigest(green_command), tested_commit: implementation, exit_code: 0, executed_at_utc: "2026-07-15T00:00:00Z", executor_id: "fixture@example.invalid", reviewer_id: "reviewer@example.invalid", reviewer_command: green_command, reviewer_result: "PASS", reviewer_commit: implementation }))
+    File.write(File.join(dir, "docs/evidence/results/U001.json"), JSON.generate({ unit_id: "U001", red_command: red_command, red_exit_code: 1, red_assertion: red_assertion, green_command: green_command, command_sha256: Digest::SHA256.hexdigest(green_command), tested_commit: implementation, exit_code: 0, executed_at_utc: "2026-07-15T00:00:00Z", executor_id: "fixture@example.invalid", reviewer_id: "reviewer@example.invalid", reviewer_command: green_command, reviewer_result: "PASS", reviewer_commit: implementation }))
     ledger_path = File.join(dir, "docs/superpowers/execution-units.yaml")
     ledger = YAML.load_file(ledger_path)
     ledger["units"][0]["red_commit"] = red_commit
@@ -262,6 +262,15 @@ class ManifestValidatorBehaviorTest < Minitest::Test
       red_command = "test -f .replay-state/ready && test -f fixture.txt || { echo fixture missing; exit 1; }"
       green_command = "test -f .replay-state/ready && test -f fixture.txt"
       fixture = build_complete_release_fixture(dir, prepare: prepare, red_command: red_command, green_command: green_command)
+      out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
+      assert status.success?, "stdout: #{out}\nstderr: #{err}"
+    end
+  end
+
+  def test_complete_release_fixture_accepts_semicolon_separated_red_assertions
+    with_fixture do |dir|
+      red_command = "printf 'first\\nsecond\\n' >&2; exit 1"
+      fixture = build_complete_release_fixture(dir, red_command: red_command, red_assertion: "first; second")
       out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
       assert status.success?, "stdout: #{out}\nstderr: #{err}"
     end
