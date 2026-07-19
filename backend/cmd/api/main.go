@@ -115,6 +115,7 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 	adminService := admin.NewSQLService(pool)
 	shippingAdminService := admin.NewSQLShippingService(pool)
 	catalogAdminService := catalog.NewSQLAdminService(pool)
+	orderQueryService := order.NewSQLOrderQueryService(pool)
 	statusService := order.NewSQLAdminStatusService(pool)
 	checkoutService.SetNativeAttestationTxConsumer(func(ctx context.Context, tx pgx.Tx, token string, association order.NativeAssociation, quoteID uuid.UUID) error {
 		return attestationService.ConsumeTx(ctx, tx, token, nativeattestation.Binding{
@@ -134,8 +135,9 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 		httpx.NewSQLIdempotencyStore(pool),
 		authenticatedUserID,
 	)
-	extraRoutes := make([]httpx.RouterOption, 0, 10)
+	extraRoutes := make([]httpx.RouterOption, 0, 14)
 	extraRoutes = append(extraRoutes,
+		protected(auth.CurrentUserRoute(), protectedMiddleware),
 		protected(withMiddleware(fulfillment.Routes(fulfillment.NewSQLService(pool)), idempotencyMiddleware), protectedMiddleware),
 		protected(payment.RefundRoutes(payment.NewSQLRefundService(pool)), protectedMiddleware),
 		protected(withMiddleware(nativeattestation.Routes(attestationService), idempotencyMiddleware), protectedMiddleware),
@@ -143,10 +145,11 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 		protected(withMiddleware(notification.PushTokenRoutes(pushTokenService), idempotencyMiddleware), protectedMiddleware),
 		protected(withMiddleware(notification.NativeAcceptanceRoutes(acceptanceService), idempotencyMiddleware), protectedMiddleware),
 		protected(withMiddleware(notification.PushDeliveryRoutes(pushDeliveryService), idempotencyMiddleware), protectedMiddleware),
-		protected(order.OrderRoutes(order.NewSQLOrderQueryService(pool)), protectedMiddleware),
-		protected(withMiddleware(withMiddleware(admin.Routes(adminService, adminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
+		protected(order.OrderRoutes(orderQueryService), protectedMiddleware),
+		protected(withMiddleware(withMiddleware(admin.Routes(adminService, adminService, adminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
 		protected(withMiddleware(withMiddleware(admin.ShippingRoutes(shippingAdminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
 		protected(withMiddleware(withMiddleware(catalog.AdminRoutes(catalogAdminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
+		protected(withMiddleware(order.AdminOrderRoutes(orderQueryService), auth.RequireRole("admin")), protectedMiddleware),
 		protected(withMiddleware(order.AdminStatusRoutes(statusService), idempotencyMiddleware), protectedMiddleware),
 	)
 	if webhookSecret := strings.TrimSpace(os.Getenv("AURA_STRIPE_WEBHOOK_SECRET")); webhookSecret != "" {

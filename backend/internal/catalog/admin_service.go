@@ -18,6 +18,8 @@ var (
 	ErrCatalogAdminRoleRequired = errors.New("catalog admin role required")
 	ErrInvalidStoneInput        = errors.New("invalid stone input")
 	ErrImageFileNotReady        = errors.New("image file is not ready or not owned")
+	ErrInvalidInventory         = errors.New("invalid inventory adjustment")
+	ErrInventoryNotFound        = errors.New("inventory not found")
 )
 
 type AdminActor struct {
@@ -37,6 +39,13 @@ type StoneInput struct {
 type StoneListResponse struct {
 	Items      []Stone `json:"items"`
 	NextCursor *string `json:"next_cursor"`
+}
+
+type Inventory struct {
+	StoneID   uuid.UUID `json:"stone_id"`
+	OnHand    int       `json:"on_hand"`
+	Reserved  int       `json:"reserved"`
+	Available int       `json:"available"`
 }
 
 type SQLAdminService struct {
@@ -225,6 +234,102 @@ func (s *SQLAdminService) ListAdminStones(
 	return result, nil
 }
 
+func (s *SQLAdminService) AdjustInventory(
+	ctx context.Context,
+	actor AdminActor,
+	stoneID uuid.UUID,
+	onHand int,
+	reason string,
+) (Inventory, error) {
+	if actor.Role != "admin" {
+		return Inventory{}, ErrCatalogAdminRoleRequired
+	}
+	reason = strings.TrimSpace(reason)
+	if actor.UserID <= 0 || onHand < 0 || reason == "" {
+		return Inventory{}, ErrInvalidInventory
+	}
+	if s == nil || s.pool == nil {
+		return Inventory{}, ErrInventoryNotFound
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Inventory{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	request, hasIdempotency := httpx.IdempotencyRequestFromContext(ctx)
+	if result, found, err := lookupInventoryIdempotency(ctx, tx, request, hasIdempotency); err != nil {
+		return Inventory{}, err
+	} else if found {
+		return result, nil
+	}
+
+	var internalStoneID int64
+	var previousOnHand, reserved int
+	if err := tx.QueryRow(ctx, `
+		SELECT s.id, i.on_hand, i.reserved
+		FROM stones s
+		JOIN inventory i ON i.stone_id = s.id
+		WHERE s.public_id = $1
+		FOR UPDATE
+	`, stoneID).Scan(&internalStoneID, &previousOnHand, &reserved); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Inventory{}, ErrInventoryNotFound
+		}
+		return Inventory{}, err
+	}
+	if onHand < reserved {
+		return Inventory{}, ErrInvalidInventory
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE inventory
+		SET on_hand = $2, version = version + 1
+		WHERE stone_id = $1
+	`, internalStoneID, onHand); err != nil {
+		return Inventory{}, err
+	}
+
+	before, err := json.Marshal(map[string]int{
+		"on_hand": previousOnHand, "reserved": reserved, "available": previousOnHand - reserved,
+	})
+	if err != nil {
+		return Inventory{}, err
+	}
+	after, err := json.Marshal(map[string]any{
+		"on_hand": onHand, "reserved": reserved, "available": onHand - reserved, "reason": reason,
+	})
+	if err != nil {
+		return Inventory{}, err
+	}
+	auditID, err := uuid.NewV7()
+	if err != nil {
+		return Inventory{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_logs (public_id, actor_user_id, action, target_type, target_public_id, before, after)
+		VALUES ($1, $2, 'inventory.adjusted', 'stone', $3, $4, $5)
+	`, auditID, actor.UserID, stoneID, before, after); err != nil {
+		return Inventory{}, err
+	}
+	if err := notification.EnqueueTx(ctx, tx, "catalog.inventory_adjusted", map[string]string{
+		"stone_id": stoneID.String(),
+	}); err != nil {
+		return Inventory{}, err
+	}
+
+	result := Inventory{
+		StoneID: stoneID, OnHand: onHand, Reserved: reserved, Available: onHand - reserved,
+	}
+	if err := saveInventoryIdempotency(ctx, tx, request, hasIdempotency, result); err != nil {
+		return Inventory{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Inventory{}, err
+	}
+	return result, nil
+}
+
 func validateCatalogAdmin(actor AdminActor, input StoneInput) error {
 	if actor.Role != "admin" {
 		return ErrCatalogAdminRoleRequired
@@ -335,5 +440,39 @@ func saveStoneIdempotency(ctx context.Context, tx pgx.Tx, request httpx.Idempote
 	}
 	return httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
 		RequestHash: request.RequestHash, ResponseCode: status, ResponseBody: responseBody,
+	})
+}
+
+func lookupInventoryIdempotency(ctx context.Context, tx pgx.Tx, request httpx.IdempotencyRequest, enabled bool) (Inventory, bool, error) {
+	if !enabled {
+		return Inventory{}, false, nil
+	}
+	if err := httpx.LockIdempotencyKey(ctx, tx, request.UserID, request.Route, request.Key); err != nil {
+		return Inventory{}, false, err
+	}
+	record, found, err := httpx.LookupIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key)
+	if err != nil || !found {
+		return Inventory{}, found, err
+	}
+	if err := httpx.ReplayOrConflict(record, request.RequestHash); err != nil {
+		return Inventory{}, false, err
+	}
+	var result Inventory
+	if err := httpx.DecodeEnvelopeData(record.ResponseBody, &result); err != nil {
+		return Inventory{}, false, err
+	}
+	return result, true, nil
+}
+
+func saveInventoryIdempotency(ctx context.Context, tx pgx.Tx, request httpx.IdempotencyRequest, enabled bool, result Inventory) error {
+	if !enabled {
+		return nil
+	}
+	responseBody, err := httpx.MarshalEnvelope(result, httpx.RequestID(ctx))
+	if err != nil {
+		return err
+	}
+	return httpx.SaveIdempotencyRecord(ctx, tx, request.UserID, request.Route, request.Key, httpx.IdempotencyRecord{
+		RequestHash: request.RequestHash, ResponseCode: http.StatusOK, ResponseBody: responseBody,
 	})
 }

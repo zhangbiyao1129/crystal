@@ -4,7 +4,6 @@
 .claude
 .codex
 .agents
-.openai
 
 # Local configuration
 **/.env*
@@ -19,7 +18,6 @@
 **/.nuxt
 **/.output
 **/dist
-**/build
 **/coverage
 **/.coverage
 **/tmp
