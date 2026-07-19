@@ -44,7 +44,7 @@ class BackupScriptTest < Minitest::Test
       assert status.success?, stderr
       backup_file = Dir[File.join(backup_dir, "aura-*.sql.age")].fetch(0)
       checksum_file = "#{backup_file}.sha256"
-      assert_equal "backup.sql.age", File.read(checksum_file).split.last
+      assert_equal File.basename(backup_file), File.read(checksum_file).split.last
     end
   end
 end

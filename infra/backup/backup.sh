@@ -30,10 +30,9 @@ checksum="${output}.sha256"
 
 pg_dump --format=plain --no-owner --no-privileges "$DATABASE_URL" > "${work_dir}/backup.sql"
 age --encrypt --recipient "$AURA_BACKUP_AGE_RECIPIENT" --output "${work_dir}/backup.sql.age" "${work_dir}/backup.sql"
-(cd "$work_dir" && sha256sum backup.sql.age > backup.sql.age.sha256)
 
 mv "${work_dir}/backup.sql.age" "$output"
-mv "${work_dir}/backup.sql.age.sha256" "$checksum"
+(cd "$(dirname "$output")" && sha256sum "$(basename "$output")" > "$checksum")
 
 find "$AURA_BACKUP_DIR" -maxdepth 1 -type f -name 'aura-*.sql.age' -mtime "+${retention_days}" -delete
 find "$AURA_BACKUP_DIR" -maxdepth 1 -type f -name 'aura-*.sql.age.sha256' -mtime "+${retention_days}" -delete
