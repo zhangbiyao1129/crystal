@@ -61,6 +61,16 @@ type OrderQueryOperations interface {
 	ListOwned(context.Context, int64, *uuid.UUID, *NativeAssociation) (OrderListResponse, error)
 }
 
+type AdminOrderActor struct {
+	UserID int64
+	Role   string
+}
+
+type AdminOrderQueryOperations interface {
+	ListAdmin(context.Context, AdminOrderActor, *uuid.UUID, string) (OrderListResponse, error)
+	GetAdmin(context.Context, AdminOrderActor, uuid.UUID) (OrderResponse, error)
+}
+
 type SQLOrderQueryService struct {
 	pool *pgxpool.Pool
 }
@@ -171,6 +181,114 @@ func (s *SQLOrderQueryService) ListOwned(ctx context.Context, userID int64, curs
 	return response, nil
 }
 
+func (s *SQLOrderQueryService) ListAdmin(
+	ctx context.Context,
+	actor AdminOrderActor,
+	cursor *uuid.UUID,
+	status string,
+) (OrderListResponse, error) {
+	if actor.Role != "admin" {
+		return OrderListResponse{}, ErrAdminRoleRequired
+	}
+	if s == nil || s.pool == nil {
+		return OrderListResponse{}, ErrOrderNotFound
+	}
+	const pageSize = 20
+	var statusFilter any
+	if status != "" {
+		statusFilter = status
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT o.id, o.public_id, o.status::text, o.subtotal_cents, o.shipping_cents,
+		       o.tax_cents, o.total_cents, o.currency, o.address_snapshot,
+		       o.native_build_id, o.native_platform, o.native_device_id_hash,
+		       o.native_is_physical, o.created_at,
+		       s.public_id, s.carrier, s.tracking_number, s.shipped_at
+		FROM orders o
+		LEFT JOIN shipments s ON s.order_id = o.id
+		WHERE ($1::uuid IS NULL OR o.public_id < $1)
+		  AND ($2::order_status IS NULL OR o.status = $2)
+		ORDER BY o.public_id DESC
+		LIMIT $3
+	`, cursor, statusFilter, pageSize+1)
+	if err != nil {
+		return OrderListResponse{}, err
+	}
+	defer rows.Close()
+
+	orders := make([]OrderResponse, 0, pageSize)
+	ids := make([]int64, 0, pageSize)
+	for rows.Next() {
+		item, internalID, err := scanOrder(rows)
+		if err != nil {
+			return OrderListResponse{}, err
+		}
+		orders = append(orders, item)
+		ids = append(ids, internalID)
+		if len(orders) == pageSize {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return OrderListResponse{}, err
+	}
+	for index := range orders {
+		if err := s.loadItems(ctx, ids[index], &orders[index]); err != nil {
+			return OrderListResponse{}, err
+		}
+	}
+	response := OrderListResponse{Items: orders}
+	if len(orders) == pageSize {
+		next := orders[len(orders)-1].ID.String()
+		response.NextCursor = &next
+	}
+	return response, nil
+}
+
+func (s *SQLOrderQueryService) GetAdmin(
+	ctx context.Context,
+	actor AdminOrderActor,
+	orderID uuid.UUID,
+) (OrderResponse, error) {
+	if actor.Role != "admin" {
+		return OrderResponse{}, ErrAdminRoleRequired
+	}
+	if s == nil || s.pool == nil {
+		return OrderResponse{}, ErrOrderNotFound
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT o.id, o.public_id, o.status::text, o.subtotal_cents, o.shipping_cents,
+		       o.tax_cents, o.total_cents, o.currency, o.address_snapshot,
+		       o.native_build_id, o.native_platform, o.native_device_id_hash,
+		       o.native_is_physical, o.created_at,
+		       s.public_id, s.carrier, s.tracking_number, s.shipped_at
+		FROM orders o
+		LEFT JOIN shipments s ON s.order_id = o.id
+		WHERE o.public_id = $1
+	`, orderID)
+	if err != nil {
+		return OrderResponse{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return OrderResponse{}, err
+		}
+		return OrderResponse{}, ErrOrderNotFound
+	}
+	result, internalID, err := scanOrder(rows)
+	if err != nil {
+		return OrderResponse{}, err
+	}
+	if err := rows.Err(); err != nil {
+		return OrderResponse{}, err
+	}
+	if err := s.loadItems(ctx, internalID, &result); err != nil {
+		return OrderResponse{}, err
+	}
+	return result, nil
+}
+
 func (s *SQLOrderQueryService) loadItems(ctx context.Context, orderID int64, order *OrderResponse) error {
 	rows, err := s.pool.Query(ctx, `
 		SELECT stone_snapshot, quantity, unit_price_cents
@@ -263,6 +381,78 @@ func OrderRoutes(service OrderQueryOperations) httpx.RouterOption {
 	}
 }
 
+type AdminOrderHandler struct {
+	service AdminOrderQueryOperations
+}
+
+func AdminOrderRoutes(service AdminOrderQueryOperations) httpx.RouterOption {
+	handler := &AdminOrderHandler{service: service}
+	return func(router *chi.Mux) {
+		router.Get("/admin/orders", handler.List)
+		router.Get("/admin/orders/{id}", handler.Get)
+	}
+}
+
+func (h *AdminOrderHandler) List(w http.ResponseWriter, r *http.Request) {
+	user, ok := auth.UserFromContext(r.Context())
+	if !ok || user == nil {
+		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	cursor, err := parseOrderCursor(r.URL.Query().Get("cursor"))
+	if err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_CURSOR", "invalid order cursor")
+		return
+	}
+	status := r.URL.Query().Get("status")
+	if status != "" && !validOrderStatus(OrderStatus(status)) {
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid order status")
+		return
+	}
+	result, err := h.service.ListAdmin(r.Context(), AdminOrderActor{
+		UserID: user.ID,
+		Role:   user.Role,
+	}, cursor, status)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteEnvelope(w, r, http.StatusOK, result)
+}
+
+func (h *AdminOrderHandler) Get(w http.ResponseWriter, r *http.Request) {
+	user, ok := auth.UserFromContext(r.Context())
+	if !ok || user == nil {
+		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	orderID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil || orderID.Version() != 7 {
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid order id")
+		return
+	}
+	result, err := h.service.GetAdmin(r.Context(), AdminOrderActor{
+		UserID: user.ID,
+		Role:   user.Role,
+	}, orderID)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteEnvelope(w, r, http.StatusOK, result)
+}
+
+func (h *AdminOrderHandler) writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, ErrAdminRoleRequired):
+		httpx.WriteErrorCode(w, r, http.StatusForbidden, "FORBIDDEN", "admin role required")
+	case errors.Is(err, ErrOrderNotFound):
+		httpx.WriteErrorCode(w, r, http.StatusNotFound, "NOT_FOUND", "order not found")
+	default:
+		httpx.WriteErrorCode(w, r, http.StatusInternalServerError, "INTERNAL", "orders unavailable")
+	}
+}
+
 func (h *OrderHandler) List(w http.ResponseWriter, r *http.Request) {
 	user, ok := auth.UserFromContext(r.Context())
 	if !ok {
@@ -328,4 +518,14 @@ func parseOrderCursor(value string) (*uuid.UUID, error) {
 		return nil, ErrInvalidCursor
 	}
 	return &id, nil
+}
+
+func validOrderStatus(status OrderStatus) bool {
+	switch status {
+	case OrderPendingPayment, OrderPaid, OrderInProduction, OrderShipped,
+		OrderDelivered, OrderCancelled, OrderRefunded:
+		return true
+	default:
+		return false
+	}
 }

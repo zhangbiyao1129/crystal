@@ -39,6 +39,20 @@ func (f *fakeAuditOperations) ListAuditLogs(context.Context, Actor, *uuid.UUID, 
 	}, nil
 }
 
+type fakeUserOperations struct {
+	called bool
+}
+
+func (f *fakeUserOperations) ListUsers(context.Context, Actor, *uuid.UUID, int) (UserListResponse, error) {
+	f.called = true
+	return UserListResponse{
+		Items: []UserResponse{{
+			ID:   uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abc"),
+			Role: "customer",
+		}},
+	}, nil
+}
+
 func TestRoleChangeRequiresAdmin(t *testing.T) {
 	role := &fakeRoleOperations{}
 	audit := &fakeAuditOperations{}
@@ -73,6 +87,40 @@ func TestAuditLogReadRequiresAdminAndOmitsSnapshots(t *testing.T) {
 	}
 	if !audit.called {
 		t.Fatal("audit service must run for admin")
+	}
+}
+
+func TestAdminUserListRequiresAdminAndReturnsUsers(t *testing.T) {
+	users := &fakeUserOperations{}
+	handler := auth.RequireRole("admin")(httpxRouter(Routes(&fakeRoleOperations{}, &fakeAuditOperations{}, users)))
+
+	req := httptest.NewRequest(http.MethodGet, "/admin/users", nil)
+	req = req.WithContext(auth.WithUserContext(req.Context(), &auth.LocalUser{ID: 1, Role: "admin"}))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin users status = %d, want 200", rec.Code)
+	}
+	if !users.called || !strings.Contains(rec.Body.String(), `"role":"customer"`) {
+		t.Fatalf("user list response = %s, service_called=%t", rec.Body.String(), users.called)
+	}
+}
+
+func TestAdminUserListRejectsNonAdmin(t *testing.T) {
+	users := &fakeUserOperations{}
+	handler := auth.RequireRole("admin")(httpxRouter(Routes(&fakeRoleOperations{}, &fakeAuditOperations{}, users)))
+
+	req := httptest.NewRequest(http.MethodGet, "/admin/users", nil)
+	req = req.WithContext(auth.WithUserContext(req.Context(), &auth.LocalUser{ID: 1, Role: "operator"}))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("operator users status = %d, want 403", rec.Code)
+	}
+	if users.called {
+		t.Fatal("user service must not run for non-admin")
 	}
 }
 

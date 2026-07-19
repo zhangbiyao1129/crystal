@@ -1,6 +1,15 @@
-{$AURA_PUBLIC_HOSTNAME} {
+(aura_proxy) {
     @metrics path /metrics
     respond @metrics 404
 
     reverse_proxy api:8080
+}
+
+http://{$AURA_PUBLIC_HOSTNAME} {
+    import aura_proxy
+}
+
+https://{$AURA_HTTPS_HOSTNAME} {
+    tls internal
+    import aura_proxy
 }

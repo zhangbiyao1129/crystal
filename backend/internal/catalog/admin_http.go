@@ -17,6 +17,7 @@ type AdminCatalogOperations interface {
 	CreateStone(context.Context, AdminActor, StoneInput) (Stone, error)
 	UpdateStone(context.Context, AdminActor, uuid.UUID, StoneInput) (Stone, error)
 	ListAdminStones(context.Context, AdminActor, *uuid.UUID, int) (StoneListResponse, error)
+	AdjustInventory(context.Context, AdminActor, uuid.UUID, int, string) (Inventory, error)
 }
 
 func AdminRoutes(service AdminCatalogOperations) httpx.RouterOption {
@@ -25,6 +26,7 @@ func AdminRoutes(service AdminCatalogOperations) httpx.RouterOption {
 		router.Get("/admin/stones", handler.List)
 		router.Post("/admin/stones", handler.Create)
 		router.Patch("/admin/stones/{id}", handler.Update)
+		router.Patch("/admin/inventory/{stone_id}", handler.AdjustInventory)
 	}
 }
 
@@ -98,6 +100,36 @@ func (h *AdminHandler) Update(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteEnvelope(w, r, http.StatusOK, result)
 }
 
+func (h *AdminHandler) AdjustInventory(w http.ResponseWriter, r *http.Request) {
+	user, ok := auth.UserFromContext(r.Context())
+	if !ok || user == nil {
+		httpx.WriteErrorCode(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required")
+		return
+	}
+	stoneID, err := parseUUIDv7(chi.URLParam(r, "stone_id"))
+	if err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid stone id")
+		return
+	}
+	var input struct {
+		OnHand int    `json:"on_hand"`
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid inventory")
+		return
+	}
+	result, err := h.service.AdjustInventory(r.Context(), AdminActor{
+		UserID: user.ID,
+		Role:   user.Role,
+	}, stoneID, input.OnHand, strings.TrimSpace(input.Reason))
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteEnvelope(w, r, http.StatusOK, result)
+}
+
 func (h *AdminHandler) writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	if httpx.WriteIdempotencyConflict(w, r, err) {
 		return
@@ -105,9 +137,9 @@ func (h *AdminHandler) writeServiceError(w http.ResponseWriter, r *http.Request,
 	switch {
 	case errors.Is(err, ErrCatalogAdminRoleRequired):
 		httpx.WriteErrorCode(w, r, http.StatusForbidden, "FORBIDDEN", "admin role required")
-	case errors.Is(err, ErrInvalidStoneInput), errors.Is(err, ErrImageFileNotReady):
+	case errors.Is(err, ErrInvalidStoneInput), errors.Is(err, ErrImageFileNotReady), errors.Is(err, ErrInvalidInventory):
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid stone")
-	case errors.Is(err, ErrStoneNotFound):
+	case errors.Is(err, ErrStoneNotFound), errors.Is(err, ErrInventoryNotFound):
 		httpx.WriteErrorCode(w, r, http.StatusNotFound, "NOT_FOUND", "stone not found")
 	default:
 		httpx.WriteErrorCode(w, r, http.StatusInternalServerError, "INTERNAL", "catalog unavailable")

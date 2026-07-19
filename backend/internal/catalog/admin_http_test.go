@@ -13,7 +13,8 @@ import (
 )
 
 type fakeAdminCatalogOperations struct {
-	createCalled bool
+	createCalled    bool
+	inventoryCalled bool
 }
 
 func (f *fakeAdminCatalogOperations) CreateStone(context.Context, AdminActor, StoneInput) (Stone, error) {
@@ -31,6 +32,16 @@ func (f *fakeAdminCatalogOperations) UpdateStone(context.Context, AdminActor, uu
 
 func (f *fakeAdminCatalogOperations) ListAdminStones(context.Context, AdminActor, *uuid.UUID, int) (StoneListResponse, error) {
 	return StoneListResponse{}, nil
+}
+
+func (f *fakeAdminCatalogOperations) AdjustInventory(context.Context, AdminActor, uuid.UUID, int, string) (Inventory, error) {
+	f.inventoryCalled = true
+	return Inventory{
+		StoneID:   uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abc"),
+		OnHand:    10,
+		Reserved:  2,
+		Available: 8,
+	}, nil
 }
 
 func TestAdminStoneCreateRequiresAdmin(t *testing.T) {
@@ -62,6 +73,48 @@ func TestAdminStoneCreateReturnsStone(t *testing.T) {
 	}
 	if !service.createCalled || !strings.Contains(rec.Body.String(), `"sku":"m5-stone"`) {
 		t.Fatalf("create response = %s, service_called=%t", rec.Body.String(), service.createCalled)
+	}
+}
+
+func TestAdminInventoryAdjustmentRequiresAdminAndReturnsInventory(t *testing.T) {
+	service := &fakeAdminCatalogOperations{}
+	handler := auth.RequireRole("admin")(catalogHTTPRouter(AdminRoutes(service)))
+	req := httptest.NewRequest(
+		http.MethodPatch,
+		"/admin/inventory/0198f2a0-3b2c-7d4e-8f90-123456789abc",
+		strings.NewReader(`{"on_hand":10,"reason":"staging receipt"}`),
+	)
+	req = req.WithContext(auth.WithUserContext(req.Context(), &auth.LocalUser{ID: 1, Role: "admin"}))
+	req.Header.Set("Idempotency-Key", "inventory-adjust-0001")
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("inventory status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if !service.inventoryCalled || !strings.Contains(rec.Body.String(), `"available":8`) {
+		t.Fatalf("inventory response = %s, service_called=%t", rec.Body.String(), service.inventoryCalled)
+	}
+}
+
+func TestAdminInventoryAdjustmentRejectsNonAdmin(t *testing.T) {
+	service := &fakeAdminCatalogOperations{}
+	handler := auth.RequireRole("admin")(catalogHTTPRouter(AdminRoutes(service)))
+	req := httptest.NewRequest(
+		http.MethodPatch,
+		"/admin/inventory/0198f2a0-3b2c-7d4e-8f90-123456789abc",
+		strings.NewReader(`{"on_hand":10,"reason":"staging receipt"}`),
+	)
+	req = req.WithContext(auth.WithUserContext(req.Context(), &auth.LocalUser{ID: 1, Role: "operator"}))
+	req.Header.Set("Idempotency-Key", "inventory-adjust-0002")
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("operator inventory status = %d, want 403", rec.Code)
+	}
+	if service.inventoryCalled {
+		t.Fatal("inventory service must not run for non-admin")
 	}
 }
 

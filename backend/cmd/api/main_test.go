@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/zhangxiuzi/crystal/backend/internal/admin"
+	"github.com/zhangxiuzi/crystal/backend/internal/auth"
 	"github.com/zhangxiuzi/crystal/backend/internal/catalog"
 	"github.com/zhangxiuzi/crystal/backend/internal/fulfillment"
 	"github.com/zhangxiuzi/crystal/backend/internal/nativeattestation"
@@ -87,9 +89,13 @@ func TestM4OrderAttestationAndAdminRoutesAreMounted(t *testing.T) {
 	handler := newM4RouterWithServicesAndMiddleware(
 		catalogService, nil, nil, nil, nil, nil, nil,
 		order.OrderRoutes(nil),
+		auth.CurrentUserRoute(),
 		nativeattestation.Routes(nil),
 		fulfillment.Routes(nil),
 		payment.RefundRoutes(nil),
+		admin.Routes(nil, nil, nil),
+		catalog.AdminRoutes(nil),
+		order.AdminOrderRoutes(nil),
 	)
 
 	tests := []struct {
@@ -99,9 +105,13 @@ func TestM4OrderAttestationAndAdminRoutesAreMounted(t *testing.T) {
 	}{
 		{name: "orders", method: http.MethodGet, path: "/orders"},
 		{name: "order detail", method: http.MethodGet, path: "/orders/0198f2a0-3b2c-7d4e-8f90-123456789abc"},
+		{name: "current user", method: http.MethodGet, path: "/me"},
 		{name: "native challenge", method: http.MethodPost, path: "/native/attestations/challenge"},
 		{name: "shipment", method: http.MethodPost, path: "/admin/orders/0198f2a0-3b2c-7d4e-8f90-123456789abc/shipments"},
 		{name: "refund", method: http.MethodPost, path: "/admin/refunds"},
+		{name: "admin users", method: http.MethodGet, path: "/admin/users"},
+		{name: "admin orders", method: http.MethodGet, path: "/admin/orders"},
+		{name: "admin inventory", method: http.MethodPatch, path: "/admin/inventory/0198f2a0-3b2c-7d4e-8f90-123456789abc"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

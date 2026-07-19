@@ -46,6 +46,11 @@ type AuditLogListResponse struct {
 	NextCursor *string    `json:"next_cursor"`
 }
 
+type UserListResponse struct {
+	Items      []UserResponse `json:"items"`
+	NextCursor *string        `json:"next_cursor"`
+}
+
 type SQLService struct {
 	pool *pgxpool.Pool
 }
@@ -212,6 +217,55 @@ func (s *SQLService) ListAuditLogs(
 		return AuditLogListResponse{}, err
 	}
 	response := AuditLogListResponse{Items: items}
+	if len(items) == limit {
+		next := items[len(items)-1].ID.String()
+		response.NextCursor = &next
+	}
+	return response, nil
+}
+
+func (s *SQLService) ListUsers(
+	ctx context.Context,
+	actor Actor,
+	cursor *uuid.UUID,
+	limit int,
+) (UserListResponse, error) {
+	if actor.Role != "admin" {
+		return UserListResponse{}, ErrAdminRoleRequired
+	}
+	if s == nil || s.pool == nil {
+		return UserListResponse{}, errors.New("users unavailable")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT public_id, email, role::text
+		FROM users
+		WHERE ($1::uuid IS NULL OR public_id > $1)
+		ORDER BY public_id
+		LIMIT $2
+	`, cursor, limit+1)
+	if err != nil {
+		return UserListResponse{}, err
+	}
+	defer rows.Close()
+
+	items := make([]UserResponse, 0, limit)
+	for rows.Next() {
+		var item UserResponse
+		if err := rows.Scan(&item.ID, &item.Email, &item.Role); err != nil {
+			return UserListResponse{}, err
+		}
+		items = append(items, item)
+		if len(items) == limit {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return UserListResponse{}, err
+	}
+	response := UserListResponse{Items: items}
 	if len(items) == limit {
 		next := items[len(items)-1].ID.String()
 		response.NextCursor = &next
