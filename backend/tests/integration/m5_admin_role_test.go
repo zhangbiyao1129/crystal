@@ -148,6 +148,41 @@ func TestM5SQLAuditLogReadRedactsSnapshotsAndRequiresAdmin(t *testing.T) {
 	}
 }
 
+func TestAuditLogRedactsSensitiveFields(t *testing.T) {
+	env := newM4TestEnv(t)
+	fixture := seedM4Fixture(t, env.pool, 10)
+	sensitiveKeys := []string{
+		"recipient_name",
+		"line1",
+		"line2",
+		"city",
+		"postal_code",
+		"phone",
+		"email",
+		"token",
+		"client_secret",
+		"upload_url",
+		"presigned_url",
+	}
+
+	for _, key := range sensitiveKeys {
+		t.Run(key, func(t *testing.T) {
+			publicID, err := uuid.NewV7()
+			if err != nil {
+				t.Fatalf("create audit public ID: %v", err)
+			}
+			if _, err := env.pool.Exec(context.Background(), `
+				INSERT INTO audit_logs (
+					public_id, actor_user_id, action, target_type, before
+				)
+				VALUES ($1, $2, 'security.audit', 'fixture', jsonb_build_object($3::text, 'secret'))
+			`, publicID, fixture.userID, key); err == nil {
+				t.Fatalf("audit snapshot accepted sensitive key %q", key)
+			}
+		})
+	}
+}
+
 func containsAny(value string, terms ...string) bool {
 	for _, term := range terms {
 		if strings.Contains(value, term) {
