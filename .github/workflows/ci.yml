@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate repository contracts
+        run: |
+          git diff --check
+          scripts/validate-ci-workflow.sh .github/workflows/ci.yml
+          scripts/validate-runbooks.sh docs/runbooks
+          scripts/authorization-audit.sh
+          ruby docs/superpowers/scripts/validate-yaml-unique-keys.rb \
+            docs/superpowers/agent-execution-manifest.yaml \
+            docs/superpowers/execution-units.yaml \
+            docs/superpowers/contracts/openapi.yaml
+
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.0"
+          cache-dependency-path: backend/go.sum
+      - name: Backend tests and static analysis
+        run: |
+          cd backend
+          go test ./... -count=1
+          go vet ./...
+      - name: PostgreSQL integration tests
+        run: scripts/run-integration-tests.sh
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+      - name: Web build and tests
+        run: |
+          npm ci
+          npm test
+          npm run lint
+
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - name: Mobile non-provider gates
+        run: |
+          npm ci
+          node scripts/validate-expo-config.mjs
+          npm run typecheck
+          npm test -- --runInBand
+          npm run lint
