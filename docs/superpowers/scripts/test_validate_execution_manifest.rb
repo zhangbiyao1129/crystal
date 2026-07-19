@@ -96,6 +96,15 @@ class EvidenceReplayGateTest < Minitest::Test
     assert_includes source, "def replay_command(command)"
     assert_includes source, "build --no-cache"
   end
+
+  def test_validator_normalizes_yaml_numeric_commit_anchors
+    source = File.read(File.expand_path("validate-execution-manifest.rb", __dir__))
+
+    assert_includes source, 'unit.fetch("active_from_commit").to_s'
+    assert_includes source, 'unit.fetch("implementation_commit").to_s'
+    assert_includes source, 'unit.fetch("red_commit").to_s'
+    assert_includes source, 'unit.fetch("evidence_commit").to_s'
+  end
 end
 
 class ManifestValidatorBehaviorTest < Minitest::Test
@@ -187,9 +196,9 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     `git -C #{dir} rev-parse HEAD`.strip
   end
 
-  def build_complete_release_fixture(dir, evidence_product_change: false, evidence_shared_change: false, red_path: "red-test.txt", prepare: nil, red_command: "test -f fixture.txt || { echo fixture missing; exit 1; }", green_command: "test -f fixture.txt")
+  def build_complete_release_fixture(dir, evidence_product_change: false, evidence_shared_change: false, red_path: "red-test.txt", prepare: nil, red_command: "test -f fixture.txt || { echo fixture missing; exit 1; }", green_command: "test -f fixture.txt", red_assertion: "fixture missing", short_active_anchor: false, short_evidence_anchor: false, legacy_reviewer_reference: false)
     system("git", "-C", dir, "branch", "-m", "feature/aura-product-fixture")
-    if red_path != "red-test.txt" || prepare
+    if red_path != "red-test.txt" || prepare || red_command != "test -f fixture.txt || { echo fixture missing; exit 1; }" || green_command != "test -f fixture.txt"
       ledger_path = File.join(dir, "docs/superpowers/execution-units.yaml")
       ledger = YAML.load_file(ledger_path)
       ledger["units"][0]["red_files"] = [File.dirname(red_path)] if red_path != "red-test.txt"
@@ -200,6 +209,13 @@ class ManifestValidatorBehaviorTest < Minitest::Test
       commit_all(dir, "configure fixture replay contract")
     end
     activate_fixture(dir)
+    if short_active_anchor
+      ledger_path = File.join(dir, "docs/superpowers/execution-units.yaml")
+      ledger = YAML.load_file(ledger_path)
+      active_commit = `git -C #{dir} rev-parse HEAD`.strip
+      ledger["units"][0]["active_from_commit"] = active_commit[0, 7]
+      File.write(ledger_path, ledger.to_yaml)
+    end
     validation_base = commit_all(dir, "activate")
 
     FileUtils.mkdir_p(File.dirname(File.join(dir, red_path)))
@@ -227,7 +243,7 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     File.write(File.join(dir, "docs/evidence/U001.md"), evidence)
     File.write(File.join(dir, "fixture.txt"), "changed during evidence") if evidence_product_change
     File.write(File.join(dir, "shared.lock"), "shared dependency state") if evidence_shared_change
-    File.write(File.join(dir, "docs/evidence/results/U001.json"), JSON.generate({ unit_id: "U001", red_command: red_command, red_exit_code: 1, red_assertion: "fixture missing", green_command: green_command, command_sha256: Digest::SHA256.hexdigest(green_command), tested_commit: implementation, exit_code: 0, executed_at_utc: "2026-07-15T00:00:00Z", executor_id: "fixture@example.invalid", reviewer_id: "reviewer@example.invalid", reviewer_command: green_command, reviewer_result: "PASS", reviewer_commit: implementation }))
+    File.write(File.join(dir, "docs/evidence/results/U001.json"), JSON.generate({ unit_id: "U001", red_command: red_command, red_exit_code: 1, red_assertion: red_assertion, green_command: green_command, command_sha256: Digest::SHA256.hexdigest(green_command), tested_commit: implementation, exit_code: 0, executed_at_utc: "2026-07-15T00:00:00Z", executor_id: "fixture@example.invalid", reviewer_id: "reviewer@example.invalid", reviewer_command: green_command, reviewer_result: "PASS", reviewer_commit: implementation }))
     ledger_path = File.join(dir, "docs/superpowers/execution-units.yaml")
     ledger = YAML.load_file(ledger_path)
     ledger["units"][0]["red_commit"] = red_commit
@@ -239,11 +255,15 @@ class ManifestValidatorBehaviorTest < Minitest::Test
     review_commit = `git -C #{dir} rev-parse HEAD`.strip
     result_path = File.join(dir, "docs/evidence/results/U001.json")
     result = JSON.parse(File.read(result_path))
-    result["reviewer_commit"] = review_commit
+    result["reviewer_commit"] = if legacy_reviewer_reference
+                                  "#{review_commit[0, 7]}#{'0' * 33}"
+                                else
+                                  review_commit
+                                end
     File.write(result_path, JSON.generate(result))
     evidence_commit = commit_all(dir, "evidence anchor")
     ledger = YAML.load_file(ledger_path)
-    ledger["units"][0]["evidence_commit"] = evidence_commit
+    ledger["units"][0]["evidence_commit"] = short_evidence_anchor ? evidence_commit[0, 7] : evidence_commit
     ledger["units"][0]["status"] = "complete"
     File.write(ledger_path, ledger.to_yaml)
     manifest_path = File.join(dir, "docs/superpowers/agent-execution-manifest.yaml")
@@ -262,6 +282,39 @@ class ManifestValidatorBehaviorTest < Minitest::Test
       red_command = "test -f .replay-state/ready && test -f fixture.txt || { echo fixture missing; exit 1; }"
       green_command = "test -f .replay-state/ready && test -f fixture.txt"
       fixture = build_complete_release_fixture(dir, prepare: prepare, red_command: red_command, green_command: green_command)
+      out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
+      assert status.success?, "stdout: #{out}\nstderr: #{err}"
+    end
+  end
+
+  def test_complete_release_fixture_accepts_semicolon_separated_red_assertions
+    with_fixture do |dir|
+      red_command = "printf 'first\\nsecond\\n' >&2; exit 1"
+      fixture = build_complete_release_fixture(dir, red_command: red_command, red_assertion: "first; second")
+      out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
+      assert status.success?, "stdout: #{out}\nstderr: #{err}"
+    end
+  end
+
+  def test_complete_release_fixture_accepts_short_evidence_anchor
+    with_fixture do |dir|
+      fixture = build_complete_release_fixture(dir, short_evidence_anchor: true)
+      out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
+      assert status.success?, "stdout: #{out}\nstderr: #{err}"
+    end
+  end
+
+  def test_complete_release_fixture_accepts_short_active_anchor
+    with_fixture do |dir|
+      fixture = build_complete_release_fixture(dir, short_active_anchor: true)
+      out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
+      assert status.success?, "stdout: #{out}\nstderr: #{err}"
+    end
+  end
+
+  def test_complete_release_fixture_accepts_legacy_reviewer_prefix
+    with_fixture do |dir|
+      fixture = build_complete_release_fixture(dir, legacy_reviewer_reference: true)
       out, err, status = run_validator(dir, release: true, base: fixture.fetch(:validation_base))
       assert status.success?, "stdout: #{out}\nstderr: #{err}"
     end

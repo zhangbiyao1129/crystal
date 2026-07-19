@@ -1,0 +1,52 @@
+{
+  "unit_id": "U028",
+  "status": "verified_nonpayment",
+  "tested_commit": "6a8ce8f",
+  "commands": [
+    {
+      "name": "script_contract",
+      "command": "ruby infra/observability/test_scripts_contract.rb",
+      "exit_code": 0,
+      "runs": 2,
+      "assertions": 56
+    },
+    {
+      "name": "observability_go_gate",
+      "command": "go test ./internal/platform/observability ./internal/platform/httpx ./cmd/api -count=1 && go vet ./internal/platform/observability ./internal/platform/httpx ./cmd/api",
+      "exit_code": 0
+    },
+    {
+      "name": "thinkpad_compose_acceptance",
+      "command": "AURA_COMPOSE_EXTRA_FILE=/tmp/aura-u028-runtime-override.yml infra/observability/production-acceptance-test.sh",
+      "exit_code": 0,
+      "postgres": "healthy",
+      "migrations": "passed",
+      "api": "healthy",
+      "worker": "healthy",
+      "caddy": "healthy",
+      "healthz": "passed",
+      "readyz": "passed",
+      "public_metrics": "blocked_404",
+      "cleanup": "passed"
+    },
+    {
+      "name": "thinkpad_backend_regression",
+      "command": "go test ./... -count=1 && go vet ./... && go test -race ./internal/platform/observability ./internal/platform/httpx ./internal/admin ./internal/catalog ./internal/order ./internal/notification ./cmd/api -count=1",
+      "exit_code": 0,
+      "integration_seconds": 119.293,
+      "vet": "passed",
+      "race": "passed"
+    }
+  ],
+  "external": {
+    "clean_docker_build_without_cache": "blocked_network",
+    "backup_restore": "not_run_missing_age_and_postgres_cli",
+    "audit_log_retention_database_test": "not_run_missing_host_psql",
+    "webhook_replay": "not_run",
+    "notification_end_to_end": "not_run",
+    "fault_injection": "blocked_external",
+    "container_restart_recovery": "not_run",
+    "observability_alerts": "not_run"
+  },
+  "formal_attestation": "pending_independent_reviewer"
+}

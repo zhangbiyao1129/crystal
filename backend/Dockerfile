@@ -4,13 +4,14 @@ WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN set -eu; \
     attempt=1; \
-    until GOPROXY=http://proxy.golang.org go mod download; do \
+    until GOPROXY=https://proxy.golang.org,direct go mod download; do \
       if [ "$attempt" -ge 3 ]; then exit 1; fi; \
       sleep "$attempt"; \
       attempt=$((attempt + 1)); \
     done
 COPY backend/ ./
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker && \
     printf '%s\n' \
       'package main' \
       'import ("net/http"; "os")' \
@@ -18,9 +19,10 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/api ./c
       > /tmp/healthcheck.go && \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/healthcheck /tmp/healthcheck.go
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 
 COPY --from=build /out/api /api
+COPY --from=build /out/worker /worker
 COPY --from=build /out/healthcheck /healthcheck
 EXPOSE 8080
 USER nonroot:nonroot

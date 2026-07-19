@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { GeneratedWebApiClient } from "../apps/src/api/generated/web-client.mjs";
+import { createWebCommerceWorkflow } from "../apps/src/api/web-commerce.mjs";
 
 type Language = "EN" | "ZH";
 type StoneId = "aqua" | "clear" | "citrine" | "rose" | "smoky" | "amethyst";
@@ -106,6 +108,7 @@ export default function Home() {
   const [mood, setMood] = useState(0);
   const [bagCount, setBagCount] = useState(0);
   const [toast, setToast] = useState("");
+  const [commerceBusy, setCommerceBusy] = useState(false);
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
 
   const selectedStones = useMemo(
@@ -133,7 +136,7 @@ export default function Home() {
     });
   };
 
-  const useCommunityDesign = (ids: string[]) => {
+  const loadCommunityDesign = (ids: string[]) => {
     setSelected(ids as StoneId[]);
     document.querySelector("#studio")?.scrollIntoView({ behavior: "smooth", block: "start" });
     setToast(copy(language, "Design loaded into your studio.", "灵感已载入设计器。"));
@@ -142,6 +145,48 @@ export default function Home() {
   const addToBag = () => {
     setBagCount((count) => count + 1);
     setToast(copy(language, "Your design is in the bag.", "你的设计已加入购物袋。"));
+  };
+
+  const saveDesign = async () => {
+    const apiBaseUrl = process.env.NEXT_PUBLIC_AURA_API_BASE_URL ?? "";
+    if (!apiBaseUrl) {
+      setToast(copy(language, "Web API is not configured yet.", "Web API 尚未配置，当前只支持本地预览。"));
+      return;
+    }
+
+    setCommerceBusy(true);
+    try {
+      const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      const workflow = createWebCommerceWorkflow({
+        client: new GeneratedWebApiClient({
+          baseUrl: apiBaseUrl,
+          getToken: () => undefined,
+        }),
+        isAuthenticated: () => false,
+        router: {
+          get location() {
+            return currentPath;
+          },
+          login(returnTo: string) {
+            window.location.assign(`/signin-with-chatgpt?return_to=${encodeURIComponent(returnTo)}`);
+          },
+          restore() {},
+          restoredPath: currentPath,
+        },
+      });
+      const result = await workflow.saveDesign({
+        beadSizeMm: diameter,
+        wristCm: wrist,
+        items: selected.map((stoneId, position) => ({ stoneId, position })),
+      });
+      if (result.status === "login_required") {
+        setToast(copy(language, "Sign in to save this design.", "登录后才能保存这条设计。"));
+      }
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : copy(language, "Unable to save this design.", "暂时无法保存这条设计。"));
+    } finally {
+      setCommerceBusy(false);
+    }
   };
 
   const beadCount = Math.round(18 + (wrist - 15) * 1.35);
@@ -312,7 +357,7 @@ export default function Home() {
             <div className="studio-checkout">
               <div><span>{copy(language, "Current design", "当前设计")}</span><strong>${price}</strong></div>
               <button className="button button-dark" type="button" onClick={addToBag}>{copy(language, "Add design to bag", "加入购物袋")}</button>
-              <button className="quiet-button" type="button" onClick={() => setToast(copy(language, "Design saved to your AURA Studio.", "设计已保存到 AURA Studio。"))}>{copy(language, "Save for later", "稍后继续")}</button>
+              <button className="quiet-button" type="button" disabled={commerceBusy} onClick={saveDesign}>{commerceBusy ? copy(language, "Saving...", "保存中...") : copy(language, "Save for later", "稍后继续")}</button>
             </div>
           </section>
         </div>
@@ -355,7 +400,7 @@ export default function Home() {
                 })}
               </div>
               <div className="community-copy"><span>{copy(language, "Designed by", "设计来自")} {design.by}</span><h3>{design.name}</h3><p>{design.likes} {copy(language, "appreciations", "次喜欢")}</p></div>
-              <button className="quiet-button" type="button" onClick={() => useCommunityDesign(design.stones)}>{copy(language, "Make it mine", "复刻灵感")}</button>
+              <button className="quiet-button" type="button" onClick={() => loadCommunityDesign(design.stones)}>{copy(language, "Make it mine", "复刻灵感")}</button>
             </article>
           ))}
         </div>

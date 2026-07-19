@@ -12,6 +12,7 @@ import (
 )
 
 type RouterOption func(*chi.Mux)
+type ReadinessCheck func(context.Context) error
 
 func Mount(method string, path string, handler http.Handler) RouterOption {
 	return func(router *chi.Mux) {
@@ -31,6 +32,26 @@ func NewRouter(options ...RouterOption) http.Handler {
 		methodNotAllowed(response, request, router)
 	})
 	return router
+}
+
+func WithOperationalEndpoints(next http.Handler, readiness ReadinessCheck, metrics http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/readyz", func(response http.ResponseWriter, request *http.Request) {
+		if readiness != nil {
+			if err := readiness(request.Context()); err != nil {
+				WriteErrorCode(response, request, http.StatusServiceUnavailable, "NOT_READY", "service is not ready")
+				return
+			}
+		}
+		response.Header().Set("Content-Type", "application/json")
+		response.WriteHeader(http.StatusOK)
+		_, _ = response.Write([]byte(`{"status":"ready"}`))
+	})
+	if metrics != nil {
+		mux.Handle("/metrics", metrics)
+	}
+	mux.Handle("/", next)
+	return mux
 }
 
 func requestID(next http.Handler) http.Handler {

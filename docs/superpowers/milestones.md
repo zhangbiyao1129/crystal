@@ -6,10 +6,10 @@
 
 | 项目 | 当前状态 |
 |---|---|
-| 总进度 | 16 / 33 个 execution unit 已完成；M4 非支付代码验证完成 |
-| 当前里程碑 | M4：非支付路径已收口，真实支付待外部联调 |
-| 当前工作 | 保留支付供应商边界，准备进入 M5；形式化 U017-U021 completion attestation 仍待独立 reviewer 提交链 |
-| 最近通过门禁 | M1-M3 API 联调、M4 SQL 专项、M4 定向单元、Race、Vet 和 ThinkPad 整仓 Go 测试通过 |
+| 总进度 | 16 / 33 个 execution unit 已完成；M4 非支付代码验证完成，M5 U022/U022A/U023/U024 与 M6 U025/U026 非支付能力已验证 |
+| 当前里程碑 | M7：非支付交付门禁已验证，正式外部验收待资源 |
+| 当前工作 | U030 非支付行为测试、YAML 门禁和 ThinkPad 审计测试已通过；正式 manifest replay 在历史 U005 Compose 依赖下载处受网络阻断，支付/provider/真机/备份/独立 reviewer 仍未执行 |
+| 最近通过门禁 | ThinkPad 整仓 Go 测试、M5 SQL 专项、Race 和 Vet 通过 |
 | 需要负责人介入 | 暂无。U003、U026 到期时需要原生设备与外部 provider 凭据 |
 
 ## 里程碑路线图
@@ -20,35 +20,44 @@
 | M2：用户、数据库与认证 | 用户数据、角色、JWT 登录和权限控制 | U007、U008、U009、U008A、U010、U011、U012 | 已完成 |
 | M3：商品设计、报价与购物车 | 商品选择、设计保存、报价快照、购物车 | U013、U014、U015、U016 | 已完成 |
 | M4：下单、库存、支付与退款 | 库存预占、下单、支付 Webhook、订单、退款和履约 | U017、U017A、U018、U019、U020、U021 | 非支付路径已验证；真实支付待外部联调 |
-| M5：通知、存储、Worker 与后台 | 上传、Push、邮件、异步任务、管理后台与审计 | U022、U022A、U023、U024 | 未开始 |
-| M6：移动端与 Web 联调 | 原生登录、设备证明、移动端支付、Web 商城流程 | U003、U025、U026、U027 | 未开始；部分依赖外部资源 |
-| M7：生产验收与交付 | 生产 Compose、备份恢复、监控、CI、Runbook、发布门禁 | U028、U029、U030 | 未开始 |
+| M5：通知、存储、Worker 与后台 | 上传、Push、邮件、异步任务、管理后台与审计 | U022、U022A、U023、U024 | U022/U022A/U023/U024 非支付能力已验证，形式化 reviewer 仍待补齐 |
+| M6：移动端与 Web 联调 | 原生登录、设备证明、移动端支付、Web 商城流程 | U003、U025、U026、U027 | U025/U026/U027 非支付路径已验证；U003 待推进，U026/U027 外部验收待资源 |
+| M7：生产验收与交付 | 生产 Compose、备份恢复、监控、CI、Runbook、发布门禁 | U028、U029、U030 | U028/U029 非支付门禁已验证；U030 行为门禁已通过，历史 Compose replay、备份、告警、实际 CI runner 和正式 reviewer 仍受外部条件阻断 |
 
-## 当前里程碑：M4 下单、库存、支付与退款
+## 当前里程碑：M6 移动端与 Web 联调
 
-### 完成后你可以做什么
+### 当前完成后你可以做什么
 
-- 浏览可选商品并保存自定义设计。
-- 生成带快照的报价，加入购物车结算。
+- 使用受约束的图片上传并校验对象元数据。
+- 绑定物理设备 Push token，记录投递回执和设备确认。
+- 由 Outbox Worker 可靠投递通知，并在后台完成审计和订单操作。
+- 在移动端没有真实 provider 配置时，明确看到配置状态；配置后可登录并保存设计。
 
 ### 当前进度
 
-- M4 SQL checkout、库存过期、原生证明、Webhook、履约和退款路径已在 ThinkPad 隔离 PostgreSQL 上通过。
-- M4 定向测试、Race、Vet 和 `go test ./... -count=1` 均通过。
-- 真实 Stripe、PaymentSheet、App Attest/Play Integrity 未执行；execution ledger 的形式化 completion attestation 仍保持真实状态。
+- U022 事务型 Outbox 已通过真实 PostgreSQL 生命周期测试。
+- U022A 上传、Push token、原生验收、登录/流程回执和 Push delivery 已通过 ThinkPad SQL 联调。
+- 所有 M5 写入接口已补事务幂等；ThinkPad `go test ./... -count=1`、Race 和 Vet 均通过。
+- U024 管理后台后端已接入角色变更、审计列表、订单状态、商品价格和 US 运费原子操作；前端已提供五个可渲染运营页面。
+- U025/U026 移动端已接入 Clerk 状态桥、设计保存、attestation、购物袋、原生订单、Push token 和支付未配置阻断；Web export 与原生验证脚本通过。
+- U027 Web 已接入共享 API 客户端和商业流程控制器；本地 mock server 行为测试、Web build、渲染测试、lint 与 ThinkPad 后端整仓回归通过。
+- U028 production Compose 已在 ThinkPad 以独立 project/volume 启动：迁移、API、Worker、PostgreSQL、Caddy healthy，readiness 通过且公网入口不暴露 metrics。
+- U029 已加入 CI workflow、Runbook validator、授权审计和 integration 入口；本地契约门禁与 ThinkPad 授权审计/集成测试通过。
+- 真实 R2、Expo Push、Apple App Attest 和 Google Play Integrity 未执行；形式化 completion attestation 仍保持待独立 reviewer。
 
 ### 接下来顺序
 
-1. 进入 M5：通知、存储、Worker 与后台能力。
-2. 具备真实支付账号和 Webhook 后，执行 Stripe PaymentIntent、Tax、退款和 PaymentSheet 在线验收。
-3. 有独立 reviewer 提交链后，再补齐 U017-U021 的形式化 Red、Green、completion attestation。
+1. 继续推进 U026/U027：补真机 attestation、Push ticket/receipt、EAS build、Web 认证桥和 provider 登录矩阵；支付在线链路保持外部阻断。
+2. 具备真实 provider 与真机后，补 R2、Expo、App Attest、Play Integrity 和支付在线验收。
+3. 继续执行 U030 清单 validator 与最终证据汇总；实际 CI runner、备份恢复、部署/回滚和 provider/真机资源仍需外部验收后，再补齐全部形式化 completion attestation。
 
 ### 已交付能力
 
-- `GET /stones` 只返回活动商品，报价前拒绝停用商品。
-- 设计支持 1–3 个唯一位置、珠子数量 1–60，并按用户归属保存、读取和更新。
-- 设计报价按当前活动 USD 价格计算整数美分 subtotal，持久化不可变 `item_snapshot`。
-- 购物袋按用户唯一，支持 1–10 个不重复 design quote 的原子替换，并拒绝跨用户或过期报价。
+- 上传 MIME、大小和 SHA-256 约束，完成时校验对象元数据和用户所有权。
+- Push token 按用户、物理设备、平台和 build 绑定，支持安全轮换。
+- 原生验收 challenge、单次 token、登录探针、流程回执和 Push delivery 设备确认。
+- 上传、Push token、原生验收和投递确认均支持数据库事务幂等。
+- Worker 支持有界重试、指数退避、死信，并和订单过期、退款 reconciliation 共享进程取消上下文。
 
 ## 已完成能力：M1 项目可运行基础
 

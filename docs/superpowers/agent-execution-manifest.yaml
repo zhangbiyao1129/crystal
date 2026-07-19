@@ -11,7 +11,7 @@ native_acceptance_contract: docs/superpowers/eas-and-native-acceptance.md
 evidence_template: docs/superpowers/templates/evidence.md
 validator: docs/superpowers/scripts/validate-execution-manifest.rb
 execution_units: docs/superpowers/execution-units.yaml
-branch_prefix: feature/aura-product
+branch_prefix: feature/
 execution_rules:
   one_active_task: true
   require_clean_worktree_before_task: true
@@ -66,24 +66,30 @@ tasks:
   - id: T05
     title: Checkout inventory and payment webhooks
     depends_on: [T04]
-    status: active
+    status: blocked_external
+    blocker: "真实支付 provider、税费、Webhook、退款和独立 completion reviewer 尚未具备"
+    needed_from_user: "支付测试环境或授权 provider 资源，以及独立 reviewer"
+    offline_work_remaining: "继续完成非支付库存、订单、Webhook 状态机和证据整理，不执行真实扣款"
     plan_section: "阶段 T05：支付、库存、订单、税费与 Webhook"
     required_evidence: [inventory_race, shipping_address_saved, checkout_idempotency, checkout_reprice, native_attestation, native_order_association, stripe_tax_lifecycle, webhook_duplicate, payment_success, payment_failure, webhook_transaction_retry, inventory_release, webhook_out_of_order, expiry_worker_schedule, tax_snapshot, tax_refund, shipment_visibility, refund_policy, refund_limit, refund_provider_idempotency, refund_state_guard, refund_reconciliation, refund_webhook_idempotency]
     evidence_from_units: {inventory_race: U017, shipping_address_saved: U017A, checkout_idempotency: U018, checkout_reprice: U018, native_attestation: U018, native_order_association: U018, stripe_tax_lifecycle: U018, webhook_duplicate: U019, payment_success: U019, payment_failure: U019, webhook_transaction_retry: U019, inventory_release: U020, webhook_out_of_order: U020, expiry_worker_schedule: U020, tax_snapshot: U021, tax_refund: U021, shipment_visibility: U021, refund_policy: U021, refund_limit: U021, refund_provider_idempotency: U021, refund_state_guard: U021, refund_reconciliation: U021, refund_webhook_idempotency: U021}
   - id: T06
     title: Worker notifications storage and admin APIs
     depends_on: [T05]
-    status: planned
+    status: blocked_external
+    blocker: "T05 正式收口依赖未满足，Push/R2/Resend 真实投递和独立 completion reviewer 尚未具备"
+    needed_from_user: "provider 测试资源、通知接收端和独立 reviewer"
+    offline_work_remaining: "继续验证 Outbox、Worker、管理后台、审计脱敏和本地 PostgreSQL 行为"
     plan_section: "阶段 T06：Outbox、通知、图片与管理操作"
-    required_evidence: [outbox_atomicity, storage_push, worker_retry, notification_delivery, refund_reconciliation_schedule, admin_audit, audit_redaction, admin_authorization, upload_binding, role_management, order_state_transition, price_history, shipping_rate_atomicity]
-    evidence_from_units: {outbox_atomicity: U022, storage_push: U022A, worker_retry: U023, notification_delivery: U023, refund_reconciliation_schedule: U023, admin_audit: U024, audit_redaction: U024, admin_authorization: U024, upload_binding: U024, role_management: U024, order_state_transition: U024, price_history: U024, shipping_rate_atomicity: U024}
+    required_evidence: [outbox_atomicity, storage_push, worker_retry, notification_delivery, refund_reconciliation_schedule, admin_audit, audit_redaction, admin_authorization, upload_binding, role_management, order_state_transition, price_history, shipping_rate_atomicity, admin_rendered_surfaces]
+    evidence_from_units: {outbox_atomicity: U022, storage_push: U022A, worker_retry: U023, notification_delivery: U023, refund_reconciliation_schedule: U023, admin_audit: U024, audit_redaction: U024, admin_authorization: U024, upload_binding: U024, role_management: U024, order_state_transition: U024, price_history: U024, shipping_rate_atomicity: U024, admin_rendered_surfaces: U024}
   - id: T07
     title: Mobile and Web integration
     depends_on: [T00, T06]
     status: planned
     plan_section: "阶段 T07：Expo App 与现有 Web 联调"
-    required_evidence: [ios_login_probe, android_login_probe, mobile_auth_design, clerk_dependency_lock, mobile_attestation, mobile_checkout, stripe_dependency_lock, notification_dependency_lock, push_token_registration, ios_flow, android_flow, native_build_artifacts, native_online_verification, web_flow, web_tests]
-    evidence_from_units: {ios_login_probe: U003, android_login_probe: U003, mobile_auth_design: U025, clerk_dependency_lock: U025, mobile_attestation: U026, mobile_checkout: U026, stripe_dependency_lock: U026, notification_dependency_lock: U026, push_token_registration: U026, ios_flow: U026, android_flow: U026, native_build_artifacts: U026, native_online_verification: U026, web_flow: U027, web_tests: U027}
+    required_evidence: [ios_login_probe, android_login_probe, mobile_auth_design, clerk_dependency_lock, mobile_web_export, mobile_attestation, mobile_checkout, stripe_dependency_lock, notification_dependency_lock, push_token_registration, ios_flow, android_flow, native_build_artifacts, native_online_verification, web_flow, web_tests, web_build, web_backend_regression]
+    evidence_from_units: {ios_login_probe: U003, android_login_probe: U003, mobile_auth_design: U025, clerk_dependency_lock: U025, mobile_web_export: U025, mobile_attestation: U026, mobile_checkout: U026, stripe_dependency_lock: U026, notification_dependency_lock: U026, push_token_registration: U026, ios_flow: U026, android_flow: U026, native_build_artifacts: U026, native_online_verification: U026, web_flow: U027, web_tests: U027, web_build: U027, web_backend_regression: U027}
   - id: T08
     title: Production-like deployment and recovery
     depends_on: [T07]

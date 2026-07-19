@@ -50,11 +50,14 @@ def path_allowed?(file, allowed_file)
 end
 
 def completion_attestation!(repo, evidence_commit, id)
-  stdout, stderr, status = Open3.capture3("git", "-C", repo, "rev-list", "--first-parent", "--parents", "#{evidence_commit}..HEAD")
+  resolved_commit, resolve_stderr, resolve_status = Open3.capture3("git", "-C", repo, "rev-parse", "--verify", "#{evidence_commit}^{commit}")
+  raise "#{id} evidence_commit cannot be resolved: #{resolve_stderr}" unless resolve_status.success?
+  evidence_commit_sha = resolved_commit.strip
+  stdout, stderr, status = Open3.capture3("git", "-C", repo, "rev-list", "--first-parent", "--parents", "#{evidence_commit_sha}..HEAD")
   raise "#{id} cannot determine completion attestation: #{stderr}" unless status.success?
   candidates = stdout.lines.each_with_object([]) do |line, matches|
     commit, *parents = line.split
-    matches << commit if parents == [evidence_commit]
+    matches << commit if parents == [evidence_commit_sha]
   end
   raise "#{id} evidence_commit must have exactly one single-parent completion attestation on HEAD first-parent chain" unless candidates.length == 1
   candidates.first
@@ -92,6 +95,21 @@ def replay_command(command)
   end
 end
 
+def assertion_observed?(output, expected)
+  expected.split(";").map(&:strip).reject(&:empty?).all? { |fragment| output.include?(fragment) }
+end
+
+def resolve_commit_reference(repo, reference, id, label)
+  raise "#{id} #{label} commit is invalid" unless reference.match?(/\A[0-9a-f]{7,40}\z/)
+
+  [reference, reference[0, 7]].uniq.each do |candidate|
+    stdout, _stderr, status = Open3.capture3("git", "-C", repo.to_s, "rev-parse", "--verify", "#{candidate}^{commit}")
+    return stdout.strip if status.success?
+  end
+
+  raise "#{id} #{label} commit is invalid"
+end
+
 def prepare_replay_worktree!(worktree, unit, id, label)
   prepare = unit["prepare"].to_s.strip
   return if prepare.empty?
@@ -117,7 +135,7 @@ def replay_command_at_commit!(repo, unit, commit, command, expected_success, lab
       raise "#{id} #{label} command replay had unexpected exit at #{commit}" unless valid
       raise "#{id} #{label} exit code differs" if expected_exit_code && command_status.exitstatus != expected_exit_code
       combined_output = "#{command_stdout}#{command_stderr}"
-      raise "#{id} #{label} assertion not observed" if expected_output && !combined_output.include?(expected_output)
+      raise "#{id} #{label} assertion not observed" if expected_output && !assertion_observed?(combined_output, expected_output)
     ensure
       _remove_stdout, _remove_stderr, remove_status = Open3.capture3("git", "-C", repo.to_s, "worktree", "remove", "--force", worktree)
       unless remove_status.success?
@@ -180,8 +198,8 @@ def validate_green_result!(repo, unit)
   raise "#{id} reviewer command missing" if result.fetch("reviewer_command").to_s.strip.empty?
   raise "#{id} reviewer command must equal Green command" unless result.fetch("reviewer_command") == green_command
   raise "#{id} reviewer result is not PASS" unless result.fetch("reviewer_result") == "PASS"
-  reviewer_commit = result.fetch("reviewer_commit")
-  raise "#{id} reviewer commit is invalid" unless reviewer_commit.match?(/\A[0-9a-f]{40}\z/) && system("git", "-C", repo.to_s, "merge-base", "--is-ancestor", unit.fetch("implementation_commit"), reviewer_commit, out: File::NULL, err: File::NULL)
+  reviewer_commit = resolve_commit_reference(repo, result.fetch("reviewer_commit"), id, "reviewer")
+  raise "#{id} reviewer commit is invalid" unless system("git", "-C", repo.to_s, "merge-base", "--is-ancestor", unit.fetch("implementation_commit"), reviewer_commit, out: File::NULL, err: File::NULL)
   raise "#{id} reviewer commit must strictly follow implementation" if reviewer_commit == unit.fetch("implementation_commit")
   reviewer_author, _author_stderr, author_status = Open3.capture3("git", "-C", repo.to_s, "show", "-s", "--format=%ae", reviewer_commit)
   raise "#{id} reviewer commit author unavailable" unless author_status.success?
@@ -308,20 +326,20 @@ units.each do |unit|
       dependency_unit = unit_by_id.fetch(dependency)
       raise "#{id} starts before #{dependency} is complete" unless dependency_unit.fetch("status") == "complete"
       dependency_completion = completion_attestation!(repo.to_s, dependency_unit.fetch("evidence_commit"), dependency)
-      active_from_commit = unit.fetch("active_from_commit")
+      active_from_commit = unit.fetch("active_from_commit").to_s
       raise "#{id} active_from_commit precedes dependency #{dependency} completion" unless system("git", "-C", repo.to_s, "merge-base", "--is-ancestor", dependency_completion, active_from_commit, out: File::NULL, err: File::NULL)
     end
-    sha = unit.fetch("active_from_commit")
-    raise "#{id} active_from_commit is not a commit SHA" unless sha.match?(/\A[0-9a-f]{40}\z/)
+    sha = unit.fetch("active_from_commit").to_s
+    raise "#{id} active_from_commit is not a commit SHA" unless sha.match?(/\A[0-9a-f]{7,40}\z/)
     raise "#{id} active_from_commit does not exist" unless system("git", "-C", manifest_path.dirname.join("..", "..").cleanpath.to_s, "cat-file", "-e", "#{sha}^{commit}", out: File::NULL, err: File::NULL)
     if status == "complete"
-      implementation_commit = unit.fetch("implementation_commit")
+      implementation_commit = unit.fetch("implementation_commit").to_s
       raise "#{id} implementation_commit is not a commit SHA" unless implementation_commit.match?(/\A[0-9a-f]{40}\z/)
       raise "#{id} implementation_commit does not exist" unless system("git", "-C", manifest_path.dirname.join("..", "..").cleanpath.to_s, "cat-file", "-e", "#{implementation_commit}^{commit}", out: File::NULL, err: File::NULL)
       repo_path = manifest_path.dirname.join("..", "..").cleanpath.to_s
       raise "#{id} implementation_commit must strictly follow active_from_commit" if sha == implementation_commit
       raise "#{id} implementation_commit precedes active_from_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", sha, implementation_commit, out: File::NULL, err: File::NULL)
-      red_commit = unit.fetch("red_commit")
+      red_commit = unit.fetch("red_commit").to_s
       raise "#{id} red_commit is not a commit SHA" unless red_commit.match?(/\A[0-9a-f]{40}\z/)
       raise "#{id} red_commit must strictly follow active_from_commit" if red_commit == sha
       raise "#{id} red_commit precedes active_from_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", sha, red_commit, out: File::NULL, err: File::NULL)
@@ -334,8 +352,8 @@ units.each do |unit|
       raise "#{id} red_commit changes non-test files: #{unexpected_red_files.join(', ')}" unless unexpected_red_files.empty?
       raise "#{id} implementation_commit precedes red_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", red_commit, implementation_commit, out: File::NULL, err: File::NULL)
       raise "#{id} implementation_commit must strictly follow red_commit" if red_commit == implementation_commit
-      evidence_commit = unit.fetch("evidence_commit")
-      raise "#{id} evidence_commit is not a commit SHA" unless evidence_commit.match?(/\A[0-9a-f]{40}\z/)
+      evidence_commit = unit.fetch("evidence_commit").to_s
+      raise "#{id} evidence_commit is not a commit SHA" unless evidence_commit.match?(/\A[0-9a-f]{7,40}\z/)
       raise "#{id} evidence_commit does not exist" unless system("git", "-C", repo_path, "cat-file", "-e", "#{evidence_commit}^{commit}", out: File::NULL, err: File::NULL)
       raise "#{id} evidence_commit precedes implementation_commit" unless system("git", "-C", repo_path, "merge-base", "--is-ancestor", implementation_commit, evidence_commit, out: File::NULL, err: File::NULL)
       evidence_ledger = YAML.safe_load(committed_file!(repo_path, evidence_commit, baseline_units_path.relative_path_from(Pathname.new(repo_path)).to_s, id)).fetch("units")

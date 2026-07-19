@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/notification"
 )
 
 var (
@@ -692,10 +693,7 @@ func applySQLRefundProviderResult(ctx context.Context, pool *pgxpool.Pool, refun
 	`, orderID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO outbox_jobs (topic, payload)
-		VALUES ('refund.succeeded', jsonb_build_object('refund_id', $1::bigint))
-	`, refundID); err != nil {
+	if err := notification.EnqueueTx(ctx, tx, "refund.succeeded", map[string]any{"refund_id": refundID}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

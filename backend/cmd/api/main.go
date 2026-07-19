@@ -15,16 +15,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/admin"
 	"github.com/zhangxiuzi/crystal/backend/internal/auth"
 	"github.com/zhangxiuzi/crystal/backend/internal/cart"
 	"github.com/zhangxiuzi/crystal/backend/internal/catalog"
 	"github.com/zhangxiuzi/crystal/backend/internal/design"
 	"github.com/zhangxiuzi/crystal/backend/internal/fulfillment"
 	"github.com/zhangxiuzi/crystal/backend/internal/nativeattestation"
+	"github.com/zhangxiuzi/crystal/backend/internal/notification"
 	"github.com/zhangxiuzi/crystal/backend/internal/order"
 	"github.com/zhangxiuzi/crystal/backend/internal/payment"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/httpx"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/observability"
 	platformattestation "github.com/zhangxiuzi/crystal/backend/internal/platform/providers/attestation"
+	"github.com/zhangxiuzi/crystal/backend/internal/platform/providers/storage"
 	"github.com/zhangxiuzi/crystal/backend/internal/platform/providers/tax"
 	"github.com/zhangxiuzi/crystal/backend/internal/quote"
 )
@@ -35,7 +39,11 @@ func main() {
 		address = ":8080"
 	}
 
+	metrics := observability.NewRegistry()
 	handler := httpx.NewRouter()
+	var readiness httpx.ReadinessCheck = func(context.Context) error {
+		return fmt.Errorf("database is not configured")
+	}
 	if databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL")); databaseURL != "" {
 		ctx := context.Background()
 		pool, err := pgxpool.New(ctx, databaseURL)
@@ -47,6 +55,9 @@ func main() {
 			log.Fatalf("database ping: %v", err)
 		}
 		defer pool.Close()
+		readiness = func(ctx context.Context) error {
+			return pool.Ping(ctx)
+		}
 
 		publicKey, err := jwtPublicKeyFromEnv()
 		if err != nil {
@@ -55,6 +66,7 @@ func main() {
 		}
 		handler = newM4RouterWithPool(pool, publicKey)
 	}
+	handler = metrics.Middleware(httpx.WithOperationalEndpoints(handler, readiness, metrics.Handler()))
 
 	log.Printf("AURA API listening on %s", address)
 	if err := http.ListenAndServe(address, handler); err != nil {
@@ -94,6 +106,16 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 	addressService := order.NewShippingAddressService(order.NewSQLShippingAddressRepository(pool))
 	checkoutService := order.NewSQLCheckoutService(pool, tax.StripeAdapter{}, nil, nil)
 	attestationService := nativeattestation.NewSQLService(pool, platformAttestationVerifier{}, nil)
+	acceptanceService := notification.NewSQLNativeAcceptanceService(pool, platformAttestationVerifier{}, nil)
+	uploadService := notification.NewSQLUploadService(pool, storage.R2Provider{
+		PublicBaseURL: strings.TrimSpace(os.Getenv("AURA_R2_PUBLIC_BASE_URL")),
+	}, nil)
+	pushTokenService := notification.NewSQLDeviceTokenService(pool, nil)
+	pushDeliveryService := notification.NewSQLPushDeliveryService(pool, acceptanceService, nil)
+	adminService := admin.NewSQLService(pool)
+	shippingAdminService := admin.NewSQLShippingService(pool)
+	catalogAdminService := catalog.NewSQLAdminService(pool)
+	statusService := order.NewSQLAdminStatusService(pool)
 	checkoutService.SetNativeAttestationTxConsumer(func(ctx context.Context, tx pgx.Tx, token string, association order.NativeAssociation, quoteID uuid.UUID) error {
 		return attestationService.ConsumeTx(ctx, tx, token, nativeattestation.Binding{
 			UserID:       association.UserID,
@@ -112,12 +134,20 @@ func newM4RouterWithPool(pool *pgxpool.Pool, publicKey *rsa.PublicKey) http.Hand
 		httpx.NewSQLIdempotencyStore(pool),
 		authenticatedUserID,
 	)
-	extraRoutes := make([]httpx.RouterOption, 0, 6)
+	extraRoutes := make([]httpx.RouterOption, 0, 10)
 	extraRoutes = append(extraRoutes,
 		protected(withMiddleware(fulfillment.Routes(fulfillment.NewSQLService(pool)), idempotencyMiddleware), protectedMiddleware),
 		protected(payment.RefundRoutes(payment.NewSQLRefundService(pool)), protectedMiddleware),
 		protected(withMiddleware(nativeattestation.Routes(attestationService), idempotencyMiddleware), protectedMiddleware),
+		protected(withMiddleware(notification.UploadRoutes(uploadService), idempotencyMiddleware), protectedMiddleware),
+		protected(withMiddleware(notification.PushTokenRoutes(pushTokenService), idempotencyMiddleware), protectedMiddleware),
+		protected(withMiddleware(notification.NativeAcceptanceRoutes(acceptanceService), idempotencyMiddleware), protectedMiddleware),
+		protected(withMiddleware(notification.PushDeliveryRoutes(pushDeliveryService), idempotencyMiddleware), protectedMiddleware),
 		protected(order.OrderRoutes(order.NewSQLOrderQueryService(pool)), protectedMiddleware),
+		protected(withMiddleware(withMiddleware(admin.Routes(adminService, adminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
+		protected(withMiddleware(withMiddleware(admin.ShippingRoutes(shippingAdminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
+		protected(withMiddleware(withMiddleware(catalog.AdminRoutes(catalogAdminService), idempotencyMiddleware), auth.RequireRole("admin")), protectedMiddleware),
+		protected(withMiddleware(order.AdminStatusRoutes(statusService), idempotencyMiddleware), protectedMiddleware),
 	)
 	if webhookSecret := strings.TrimSpace(os.Getenv("AURA_STRIPE_WEBHOOK_SECRET")); webhookSecret != "" {
 		extraRoutes = append(extraRoutes, httpx.Mount(

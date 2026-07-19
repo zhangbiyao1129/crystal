@@ -53,6 +53,7 @@ func newM4TestEnv(t *testing.T) *m4TestEnv {
 		"000002_catalog.sql",
 		"000003_checkout.sql",
 		"000004_assets_notifications.sql",
+		"000005_native_acceptance.sql",
 	} {
 		migration, err := os.ReadFile(filepath.Join(root, "backend", "db", "migrations", name))
 		if err != nil {

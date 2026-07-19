@@ -10,9 +10,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zhangxiuzi/crystal/backend/internal/notification"
 	"github.com/zhangxiuzi/crystal/backend/internal/order"
 	"github.com/zhangxiuzi/crystal/backend/internal/payment"
 )
+
+type maintenanceLoop func(context.Context) error
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -27,7 +30,7 @@ func main() {
 		if err := pool.Ping(ctx); err != nil {
 			log.Fatal(err)
 		}
-		if err := runSQLMaintenanceLoops(ctx, pool, time.Minute); err != nil && ctx.Err() == nil {
+		if err := runSQLMaintenanceLoops(ctx, pool, time.Minute, nil); err != nil && ctx.Err() == nil {
 			log.Fatal(err)
 		}
 		return
@@ -40,15 +43,41 @@ func main() {
 	}
 }
 
-func runSQLMaintenanceLoops(ctx context.Context, pool *pgxpool.Pool, interval time.Duration) error {
-	errs := make(chan error, 2)
-	go func() {
-		errs <- order.RunSQLExpiryLoop(ctx, pool, interval)
-	}()
-	go func() {
-		// Real refund provider is intentionally nil until payment credentials are available.
-		errs <- payment.RunSQLRefundReconciliationLoop(ctx, pool, interval, nil)
-	}()
+func runSQLMaintenanceLoops(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	interval time.Duration,
+	notificationHandler notification.JobHandler,
+) error {
+	loops := []maintenanceLoop{
+		func(ctx context.Context) error {
+			return order.RunSQLExpiryLoop(ctx, pool, interval)
+		},
+		func(ctx context.Context) error {
+			// Real refund provider is intentionally nil until payment credentials are available.
+			return payment.RunSQLRefundReconciliationLoop(ctx, pool, interval, nil)
+		},
+	}
+	if notificationHandler != nil {
+		worker := notification.NewWorker(notification.NewSQLStore(pool), notificationHandler, notification.WorkerOptions{
+			Interval: interval,
+		})
+		loops = append(loops, worker.Run)
+	}
+	return runMaintenanceLoops(ctx, loops...)
+}
+
+func runMaintenanceLoops(ctx context.Context, loops ...maintenanceLoop) error {
+	if len(loops) == 0 {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	errs := make(chan error, len(loops))
+	for _, loop := range loops {
+		go func(loop maintenanceLoop) {
+			errs <- loop(ctx)
+		}(loop)
+	}
 	err := <-errs
 	if ctx.Err() != nil {
 		return ctx.Err()
