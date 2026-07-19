@@ -6,6 +6,10 @@ COMPOSE_FILE="${ROOT}/infra/compose/docker-compose.prod.yml"
 ENV_FILE="${AURA_COMPOSE_ENV_FILE:-${ROOT}/infra/compose/.env.test}"
 PROJECT="aura-u028-${RANDOM}-${RANDOM}"
 export COMPOSE_PROJECT_NAME="$PROJECT"
+COMPOSE_FILES=(-f "$COMPOSE_FILE")
+if [[ -n "${AURA_COMPOSE_EXTRA_FILE:-}" ]]; then
+  COMPOSE_FILES+=(-f "$AURA_COMPOSE_EXTRA_FILE")
+fi
 
 if docker compose version >/dev/null 2>&1; then
   COMPOSE=(docker compose)
@@ -17,7 +21,7 @@ else
 fi
 
 compose() {
-  "${COMPOSE[@]}" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+  "${COMPOSE[@]}" --env-file "$ENV_FILE" "${COMPOSE_FILES[@]}" "$@"
 }
 
 cleanup() {
@@ -38,7 +42,7 @@ if curl --fail --silent --show-error "${base_url}/metrics" >/dev/null; then
   exit 1
 fi
 
-"${COMPOSE[@]}" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" exec -T postgres \
+compose exec -T postgres \
   pg_isready -U "${POSTGRES_USER:-aura}" -d "${POSTGRES_DB:-aura}" >/dev/null
 
 printf 'compose_project=%s\n' "$PROJECT"
