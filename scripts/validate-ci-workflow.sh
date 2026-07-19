@@ -25,6 +25,8 @@ ruby -ryaml -e '
     "git diff --check",
     "scripts/validate-runbooks.sh",
     "scripts/authorization-audit.sh",
+    "ruby infra/backup/test_backup_script.rb",
+    "ruby infra/observability/test_scripts_contract.rb",
     "go test ./... -count=1",
     "go vet ./...",
     "scripts/run-integration-tests.sh",

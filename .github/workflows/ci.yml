@@ -18,6 +18,8 @@ jobs:
           scripts/validate-ci-workflow.sh .github/workflows/ci.yml
           scripts/validate-runbooks.sh docs/runbooks
           scripts/authorization-audit.sh
+          ruby infra/backup/test_backup_script.rb
+          ruby infra/observability/test_scripts_contract.rb
           ruby docs/superpowers/scripts/validate-yaml-unique-keys.rb \
             docs/superpowers/agent-execution-manifest.yaml \
             docs/superpowers/execution-units.yaml \
