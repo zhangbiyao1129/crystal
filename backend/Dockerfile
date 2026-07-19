@@ -4,7 +4,7 @@ WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN set -eu; \
     attempt=1; \
-    until GOPROXY=http://proxy.golang.org go mod download; do \
+    until GOPROXY=https://proxy.golang.org,direct go mod download; do \
       if [ "$attempt" -ge 3 ]; then exit 1; fi; \
       sleep "$attempt"; \
       attempt=$((attempt + 1)); \
