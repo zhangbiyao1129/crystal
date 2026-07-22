@@ -49,6 +49,10 @@
 
 ## 验证矩阵
 
+所有完整测试和最终验收统一在 ThinkPad 隔离测试环境执行。本地仅用于代码修改、静态分析、格式检查和针对性单元排查；本地结果不得代替 ThinkPad 全量测试，也不得据此宣称任务验证通过。
+
+执行全量测试前，必须先通过 `ssh thinkpad` 确认目标主机和工作目录，只使用本项目明确归属的隔离资源。测试命令、退出状态和失败摘要必须如实记录。
+
 Web：
 
 ```bash
@@ -87,7 +91,7 @@ ruby docs/superpowers/scripts/validate-yaml-unique-keys.rb \
   docs/superpowers/contracts/openapi.yaml
 ```
 
-本机没有 Docker 时，不把本地 `go test ./...` 的环境失败写成代码失败；依赖 Docker/PostgreSQL 的最终结论来自 ThinkPad 隔离环境。
+不得因为本机缺少 Docker、PostgreSQL 或依赖构建权限而跳过全量验证；此类验证直接转移到 ThinkPad 隔离环境执行。
 
 ## ThinkPad 测试环境
 
