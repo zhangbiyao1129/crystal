@@ -1,0 +1,60 @@
+{
+  "unit_id": "U024",
+  "phase": "T06",
+  "status": "verified_nonpayment",
+  "tested_commit": "1d7b48e",
+  "environment": {
+    "host": "zhang-ThinkPad-T480",
+    "go": "go1.24.1 linux/amd64",
+    "isolated_directory": "/root/aura-m5-upload-sql-51b4909",
+    "cleanup": {
+      "containers": 0,
+      "directory_removed": false,
+      "reason": "retained for continued M6 verification"
+    }
+  },
+  "commands": [
+    {
+      "name": "go_test_all",
+      "command": "cd backend && go test ./... -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "go_vet",
+      "command": "cd backend && go vet ./...",
+      "exit_code": 0
+    },
+    {
+      "name": "race",
+      "command": "cd backend && go test -race ./internal/admin ./internal/catalog ./internal/order ./internal/notification ./cmd/api -count=1",
+      "exit_code": 0
+    },
+    {
+      "name": "frontend_lint",
+      "command": "npm run lint",
+      "exit_code": 0
+    },
+    {
+      "name": "frontend_rendered_tests",
+      "command": "npm test",
+      "exit_code": 0
+    },
+    {
+      "name": "frontend_build",
+      "command": "npm run build",
+      "exit_code": 0
+    }
+  ],
+  "red": {
+    "red_commit": "not_separately_committed",
+    "observations": [
+      "order transition symbols were undefined before implementation",
+      "admin role service symbols were undefined before implementation",
+      "catalog admin service symbols were undefined before implementation",
+      "shipping admin service symbols were undefined before implementation",
+      "legacy starter rendered HTML assertions did not match the current AURA application"
+    ]
+  },
+  "provider_status": "provider_not_run",
+  "formal_execution_unit_attestation": "pending"
+}

@@ -1,0 +1,16 @@
+{
+  "unit_id": "U014",
+  "red_command": "cd backend && go test ./internal/design -run '^Test(DesignItemLimits|DesignOwnershipReadUpdate)$'",
+  "red_exit_code": 1,
+  "red_assertion": "undefined: Design; undefined: DesignInput; undefined: ErrDesignNotFound",
+  "green_command": "cd backend && go test ./internal/design -run '^Test(DesignItemLimits|DesignOwnershipReadUpdate)$'",
+  "command_sha256": "3db8ae9ac9823f9920df34478dfac7a72131721991fb827556de804468f55cc6",
+  "tested_commit": "4b89a367214d5882d02b583b81742419d996a706",
+  "exit_code": 0,
+  "executed_at_utc": "2026-07-18T06:08:36Z",
+  "executor_id": "zhangbiyao@kanyun.com",
+  "reviewer_id": "reviewer@kanyun.com",
+  "reviewer_command": "cd backend && go test ./internal/design -run '^Test(DesignItemLimits|DesignOwnershipReadUpdate)$'",
+  "reviewer_result": "PASS",
+  "reviewer_commit": "42736cf6e50255af5771bd3c7e162099ed28c649"
+}

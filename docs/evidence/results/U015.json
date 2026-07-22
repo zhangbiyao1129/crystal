@@ -1,0 +1,16 @@
+{
+  "unit_id": "U015",
+  "red_command": "cd backend && go test ./internal/quote -run '^TestQuoteIsPriceSnapshot$'",
+  "red_exit_code": 1,
+  "red_assertion": "undefined: Quote; undefined: DesignPricing; undefined: NewService; undefined: ErrQuoteNotFound",
+  "green_command": "cd backend && go test ./internal/quote -run '^TestQuoteIsPriceSnapshot$'",
+  "command_sha256": "5e485a73bd5aeb6c5f74dc9ca69488d105ed6ccdb05ed0ae45b159b19e903a60",
+  "tested_commit": "5abc5ec926d3cc665e18047da78853185294d614",
+  "exit_code": 0,
+  "executed_at_utc": "2026-07-18T06:14:19Z",
+  "executor_id": "zhangbiyao@kanyun.com",
+  "reviewer_id": "reviewer@kanyun.com",
+  "reviewer_command": "cd backend && go test ./internal/quote -run '^TestQuoteIsPriceSnapshot$'",
+  "reviewer_result": "PASS",
+  "reviewer_commit": "d604ee2acae9ec36d3df4e13ea2d11febab13e77"
+}

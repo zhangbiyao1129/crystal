@@ -1,0 +1,74 @@
+{
+  "unit_id": "U026",
+  "status": "verified_nonpayment",
+  "tested_commit": "d9ac509",
+  "commands": [
+    {
+      "name": "mobile_install",
+      "command": "cd apps/mobile && npm ci",
+      "exit_code": 0
+    },
+    {
+      "name": "mobile_config",
+      "command": "cd apps/mobile && node scripts/validate-expo-config.mjs && npx expo config --type public",
+      "exit_code": 0,
+      "bundle_identifier": "com.aura.crystal",
+      "android_package": "com.aura.crystal",
+      "eas_profiles": [
+        "development",
+        "preview",
+        "production"
+      ]
+    },
+    {
+      "name": "mobile_typecheck",
+      "command": "cd apps/mobile && npm run typecheck",
+      "exit_code": 0
+    },
+    {
+      "name": "mobile_tests",
+      "command": "cd apps/mobile && npm test -- --runInBand",
+      "exit_code": 0,
+      "tests": 9,
+      "suites": 4,
+      "snapshots": 1
+    },
+    {
+      "name": "mobile_lint",
+      "command": "cd apps/mobile && npm run lint",
+      "exit_code": 0
+    },
+    {
+      "name": "expo_web_export",
+      "command": "cd apps/mobile && CI=1 npx expo export --platform web",
+      "exit_code": 0,
+      "static_routes": 6
+    },
+    {
+      "name": "native_flow_validator",
+      "command": "ruby docs/superpowers/scripts/test_validate_native_flow.rb",
+      "exit_code": 0,
+      "runs": 11,
+      "assertions": 11
+    },
+    {
+      "name": "native_online_validator",
+      "command": "ruby docs/superpowers/scripts/test_validate_native_online.rb",
+      "exit_code": 0,
+      "runs": 5,
+      "assertions": 28
+    },
+    {
+      "name": "thinkpad_backend_regression",
+      "command": "ssh thinkpad 'cd /root/aura-m5-upload-sql-51b4909/backend && /usr/local/go/bin/go test ./... -count=1 && /usr/local/go/bin/go vet ./... && /usr/local/go/bin/go test -race ./internal/admin ./internal/catalog ./internal/order ./internal/notification ./cmd/api -count=1'",
+      "exit_code": 0
+    }
+  ],
+  "external": {
+    "attestation_online": "not_run",
+    "eas_native_build": "not_run",
+    "push_ticket_receipt": "not_run",
+    "payment_provider": "not_run"
+  },
+  "formal_attestation": "pending_independent_reviewer"
+}

@@ -1,0 +1,75 @@
+{
+  "unit_id": "U028",
+  "status": "verified_nonpayment",
+  "tested_commit": "792a622",
+  "commands": [
+    {
+      "name": "script_contract",
+      "command": "ruby infra/observability/test_scripts_contract.rb",
+      "exit_code": 0,
+      "runs": 2,
+      "assertions": 56
+    },
+    {
+      "name": "backup_script_regression",
+      "command": "ruby infra/backup/test_backup_script.rb",
+      "exit_code": 0,
+      "runs": 1,
+      "assertions": 2
+    },
+    {
+      "name": "observability_go_gate",
+      "command": "go test ./internal/platform/observability ./internal/platform/httpx ./cmd/api -count=1 && go vet ./internal/platform/observability ./internal/platform/httpx ./cmd/api",
+      "exit_code": 0
+    },
+    {
+      "name": "thinkpad_compose_acceptance",
+      "command": "AURA_COMPOSE_EXTRA_FILE=/tmp/aura-u028-runtime-override.yml infra/observability/production-acceptance-test.sh",
+      "exit_code": 0,
+      "postgres": "healthy",
+      "migrations": "passed",
+      "api": "healthy",
+      "worker": "healthy",
+      "caddy": "healthy",
+      "healthz": "passed",
+      "readyz": "passed",
+      "public_metrics": "blocked_404",
+      "cleanup": "passed"
+    },
+    {
+      "name": "thinkpad_backend_regression",
+      "command": "go test ./... -count=1 && go vet ./... && go test -race ./internal/platform/observability ./internal/platform/httpx ./internal/admin ./internal/catalog ./internal/order ./internal/notification ./cmd/api -count=1",
+      "exit_code": 0,
+      "integration_seconds": 119.293,
+      "vet": "passed",
+      "race": "passed"
+    },
+    {
+      "name": "thinkpad_backup_restore",
+      "command": "temporary PostgreSQL 16 container + static age 1.2.1 + infra/backup/backup.sh + infra/backup/restore-test.sh",
+      "exit_code": 0,
+      "restore_verified": true,
+      "schema_version": "000005_native_acceptance.sql",
+      "order_count": 1,
+      "order_total_cents": 1234
+    },
+    {
+      "name": "thinkpad_audit_retention",
+      "command": "temporary PostgreSQL 16 container + infra/observability/audit-log-retention-test.sh",
+      "exit_code": 0,
+      "audit_retention_verified": true
+    }
+  ],
+  "external": {
+    "clean_docker_build_without_cache": "blocked_network",
+    "backup_restore": "verified_isolated_fixture",
+    "audit_log_retention_database_test": "verified_isolated_fixture",
+    "production_backup_target": "not_run",
+    "webhook_replay": "not_run",
+    "notification_end_to_end": "not_run",
+    "fault_injection": "blocked_external",
+    "container_restart_recovery": "not_run",
+    "observability_alerts": "not_run"
+  },
+  "formal_attestation": "pending_independent_reviewer"
+}

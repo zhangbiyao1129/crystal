@@ -1,0 +1,39 @@
+{
+  "unit_id": "U027",
+  "status": "verified_nonpayment",
+  "tested_commit": "8fab258",
+  "commands": [
+    {
+      "name": "web_npm_test",
+      "command": "npm test",
+      "exit_code": 0,
+      "build": "passed",
+      "rendered_tests": 2,
+      "commerce_tests": 5,
+      "total_tests": 7
+    },
+    {
+      "name": "web_lint",
+      "command": "npm run lint",
+      "exit_code": 0,
+      "errors": 0,
+      "warnings": 4
+    },
+    {
+      "name": "thinkpad_backend_regression",
+      "command": "go test ./... -count=1 && go vet ./... && go test -race ./internal/admin ./internal/catalog ./internal/order ./internal/notification ./cmd/api -count=1",
+      "exit_code": 0,
+      "integration_tests": "passed",
+      "vet": "passed",
+      "race": "passed"
+    }
+  ],
+  "external": {
+    "web_api_provider": "not_run",
+    "production_auth_bridge": "not_run",
+    "stripe_payment": "not_run",
+    "tax_provider": "not_run",
+    "native_online_acceptance": "tracked_in_U026"
+  },
+  "formal_attestation": "pending_independent_reviewer"
+}

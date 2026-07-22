@@ -1,0 +1,196 @@
+services:
+  postgres:
+    image: postgres:16.13-alpine3.23
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aura}
+      POSTGRES_USER: ${POSTGRES_USER:-aura}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aura} -d ${POSTGRES_DB:-aura}"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 3s
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [backend]
+
+  migrate:
+    image: postgres:16.13-alpine3.23
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-aura}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-aura}?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ../../backend/db/migrations:/migrations:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 -c '
+          CREATE TABLE IF NOT EXISTS public.schema_migrations (
+            version text PRIMARY KEY,
+            applied_at timestamptz NOT NULL DEFAULT now()
+          )'
+        if [ "$$(psql "$$DATABASE_URL" -Atqc "SELECT (
+          to_regclass('public.users') IS NOT NULL AND
+          to_regclass('public.stones') IS NOT NULL AND
+          to_regclass('public.orders') IS NOT NULL AND
+          to_regclass('public.uploaded_files') IS NOT NULL AND
+          to_regclass('public.native_acceptance_attestations') IS NOT NULL AND
+          to_regclass('public.push_delivery_receipts') IS NOT NULL
+        )")" = "t" ]; then
+          echo "existing schema detected; baselining migrations"
+          for migration in /migrations/*.sql; do
+            version="$$(basename "$$migration")"
+            psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 -v version="$$version" -c \
+              "INSERT INTO public.schema_migrations(version) VALUES ('$${version}') ON CONFLICT (version) DO NOTHING"
+          done
+        fi
+        for migration in /migrations/*.sql; do
+          version="$$(basename "$$migration")"
+          if [ "$$(psql "$$DATABASE_URL" -Atqc "SELECT 1 FROM public.schema_migrations WHERE version = '$${version}'")" = "1" ]; then
+            echo "skipping $$version"
+            continue
+          fi
+          echo "applying $$version"
+          psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 <<SQL
+        BEGIN;
+        \i $$migration
+        INSERT INTO public.schema_migrations(version) VALUES ('$${version}') ON CONFLICT (version) DO NOTHING;
+        COMMIT;
+        SQL
+        done
+    networks: [backend]
+
+  bootstrap-admin:
+    profiles: ["bootstrap"]
+    build:
+      context: ../..
+      dockerfile: backend/Dockerfile
+      target: runtime
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+    entrypoint: ["/bootstrap-admin"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-aura}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-aura}?sslmode=disable
+      AURA_BOOTSTRAP_CONFIRM: ${AURA_BOOTSTRAP_CONFIRM:-}
+      AURA_BOOTSTRAP_ADMIN_CLERK_USER_ID: ${AURA_BOOTSTRAP_ADMIN_CLERK_USER_ID:-}
+      AURA_BOOTSTRAP_ADMIN_EMAIL: ${AURA_BOOTSTRAP_ADMIN_EMAIL:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend]
+
+  bootstrap-shipping-rate:
+    profiles: ["bootstrap"]
+    build:
+      context: ../..
+      dockerfile: backend/Dockerfile
+      target: runtime
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+    entrypoint: ["/bootstrap-shipping-rate"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-aura}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-aura}?sslmode=disable
+      AURA_BOOTSTRAP_CONFIRM: ${AURA_BOOTSTRAP_CONFIRM:-}
+      AURA_BOOTSTRAP_SHIPPING_RATE_CENTS: ${AURA_BOOTSTRAP_SHIPPING_RATE_CENTS:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend]
+
+  api:
+    build:
+      context: ../..
+      dockerfile: backend/Dockerfile
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+    environment:
+      AURA_HTTP_ADDRESS: :8080
+      DATABASE_URL: postgres://${POSTGRES_USER:-aura}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-aura}?sslmode=disable
+      AURA_R2_PUBLIC_BASE_URL: ${AURA_R2_PUBLIC_BASE_URL:-https://assets.example.invalid}
+      AURA_JWT_PUBLIC_KEY_PEM: ${AURA_JWT_PUBLIC_KEY_PEM:-}
+      AURA_STRIPE_WEBHOOK_SECRET: ${AURA_STRIPE_WEBHOOK_SECRET:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/healthcheck", "http://127.0.0.1:8080/readyz"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+      start_period: 3s
+    networks: [backend, edge]
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: backend/Dockerfile
+      target: runtime
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+    entrypoint: ["/worker"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-aura}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-aura}?sslmode=disable
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend]
+
+  frontend:
+    build:
+      context: ../..
+      dockerfile: frontend.Dockerfile
+      args:
+        NEXT_PUBLIC_AURA_API_BASE_URL: ${NEXT_PUBLIC_AURA_API_BASE_URL:-}
+    environment:
+      HOSTNAME: 0.0.0.0
+      PORT: 3000
+    ports:
+      - "${AURA_FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [edge]
+
+  caddy:
+    image: caddy:2.10-alpine
+    environment:
+      AURA_PUBLIC_HOSTNAME: ${AURA_PUBLIC_HOSTNAME:-:80}
+      AURA_HTTPS_HOSTNAME: ${AURA_HTTPS_HOSTNAME:-:443}
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      NO_PROXY: api,localhost,127.0.0.1
+      http_proxy: ""
+      https_proxy: ""
+      no_proxy: api,localhost,127.0.0.1
+    ports:
+      - "${AURA_HTTP_PORT:-80}:80"
+      - "${AURA_HTTPS_PORT:-443}:443"
+    volumes:
+      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [edge]
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  backend:
+    internal: true
+  edge:

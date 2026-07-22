@@ -1,0 +1,16 @@
+{
+  "unit_id": "U013",
+  "red_command": "cd backend && go test ./internal/catalog -run '^TestInactiveStoneCannotBeQuoted$'",
+  "red_exit_code": 1,
+  "red_assertion": "undefined: Stone; undefined: NewService; undefined: ErrInactiveStone",
+  "green_command": "cd backend && go test ./internal/catalog -run '^TestInactiveStoneCannotBeQuoted$'",
+  "command_sha256": "412c52488429d0bc50fd3fcee1ad96b347047e6a9df87005dbd26692671acbf3",
+  "tested_commit": "bcc10156c099aaf20be0a95104cee82245ac6cdf",
+  "exit_code": 0,
+  "executed_at_utc": "2026-07-18T05:57:53Z",
+  "executor_id": "zhangbiyao@kanyun.com",
+  "reviewer_id": "reviewer@kanyun.com",
+  "reviewer_command": "cd backend && go test ./internal/catalog -run '^TestInactiveStoneCannotBeQuoted$'",
+  "reviewer_result": "PASS",
+  "reviewer_commit": "68e740121934800f5f16d8f0990974292aaec262"
+}
