@@ -104,3 +104,41 @@ func TestDesignListNextCursor(t *testing.T) {
 		t.Fatalf("short page cursor = %q, want nil", *cursor)
 	}
 }
+
+type webReferenceRepository struct {
+	fakeRepository
+	stoneIDs map[string]uuid.UUID
+}
+
+func (r *webReferenceRepository) ResolveStoneReference(_ context.Context, reference string) (uuid.UUID, error) {
+	stoneID, ok := r.stoneIDs[reference]
+	if !ok {
+		return uuid.Nil, ErrStoneUnavailable
+	}
+	return stoneID, nil
+}
+
+func TestNormalizeWebInputAcceptsShortStoneIDsAndZeroBasedPositions(t *testing.T) {
+	stoneID := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abc")
+	service := NewService(&webReferenceRepository{stoneIDs: map[string]uuid.UUID{"aqua": stoneID}})
+
+	normalized, err := service.NormalizeWebInput(context.Background(), WebDesignInput{
+		BeadSizeMM: 8,
+		WristCM:    16,
+		Items: []WebDesignItem{
+			{StoneID: "aqua", Position: 0},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NormalizeWebInput() error = %v", err)
+	}
+	if normalized.Items[0].StoneID != stoneID {
+		t.Fatalf("normalized stone ID = %s, want %s", normalized.Items[0].StoneID, stoneID)
+	}
+	if normalized.Items[0].Position != 1 {
+		t.Fatalf("normalized position = %d, want 1", normalized.Items[0].Position)
+	}
+	if normalized.Items[0].BeadCount != 20 {
+		t.Fatalf("normalized bead count = %d, want 20", normalized.Items[0].BeadCount)
+	}
+}

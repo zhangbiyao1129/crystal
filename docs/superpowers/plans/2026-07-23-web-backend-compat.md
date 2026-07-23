@@ -4,7 +4,7 @@
 
 **目标：** 在保留现有 Web 页面交互的前提下，让页面预留的设计保存、购物袋替换和结算报价调用与现有 Go API、数据库和 OpenAPI 契约一致。
 
-**架构：** 以 `backend/api/openapi.yaml` 和 Go 路由为后端事实源，先核对 Web 生成客户端发送的 snake_case 请求与响应归一化逻辑，再通过后端适配和契约测试解决不兼容。运营后台当前是演示数据，不在第一轮强行接入真实 API。
+**架构：** 以 `backend/api/openapi.yaml` 和 Go 路由为后端事实源，先核对 Web 生成客户端发送的 snake_case 请求与响应归一化逻辑，再通过后端适配和契约测试解决不兼容。后端 Web 边界接受目录 SKU、零起始位置和省略的颗数，并在进入核心业务前归一化为 UUIDv7、1 起始位置和按手围/珠径计算的颗数。运营后台当前是演示数据，不在第一轮强行接入真实 API。
 
 **技术栈：** Next.js/TypeScript、OpenAPI 生成 Web 客户端、Go、chi、PostgreSQL、Go 单元测试。
 
@@ -68,6 +68,10 @@ git commit -m "docs: 添加 Web 后端兼容实施计划"
 
 运行：`cd backend && go test ./internal/design -count=1`
 
+- [ ] **步骤 5：验证 Web 兼容数据归一化**
+
+验证 `aqua` 等 SKU、零起始位置和省略 `bead_count` 会在服务边界转换为可持久化的 UUIDv7、1 起始位置和总颗数分配；未知 SKU 返回 `INVALID_DESIGN`。
+
 ### 任务 3：补齐购物袋与结算报价兼容性
 
 **文件：**
@@ -92,6 +96,24 @@ git commit -m "docs: 添加 Web 后端兼容实施计划"
 - [ ] **步骤 4：运行测试确认通过**
 
 运行：`cd backend && go test ./internal/cart ./internal/order -count=1`
+
+### 任务 3A：准备 Web 测试目录数据
+
+**文件：**
+- 修改：`backend/cmd/bootstrap-catalog/main.go`
+- 修改：`backend/internal/admin/bootstrap_test.go`
+
+- [ ] **步骤 1：写入六种 Web SKU 的失败验收**
+
+验证 bootstrap 运行两次后仅保留六种活动 Web SKU（`aqua`、`clear`、`citrine`、`rose`、`smoky`、`amethyst`），每种都有占位图片、USD 价格和库存。
+
+- [ ] **步骤 2：实现幂等目录 bootstrap**
+
+使用唯一 `object_key` 和 SKU；旧 `aura-bootstrap-stone` 标记为非活动，不删除历史数据。
+
+- [ ] **步骤 3：在 ThinkPad 验证**
+
+运行：`ssh thinkpad 'cd /root/aura-staging-20260719-01/backend && go test ./internal/admin -run TestBootstrapCatalog -count=1'`
 
 ### 任务 4：契约生成与全量验证
 

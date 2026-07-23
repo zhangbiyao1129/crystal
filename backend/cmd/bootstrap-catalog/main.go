@@ -1,5 +1,5 @@
-// Command bootstrap-catalog idempotently seeds one non-production placeholder
-// uploaded_file plus an active stone (price + inventory) used by later T04 tests.
+// Command bootstrap-catalog idempotently seeds the non-production Web catalog
+// with placeholder uploaded files, active stones, prices and inventory.
 package main
 
 import (
@@ -49,44 +49,58 @@ func main() {
 		log.Fatalf("owner id: %v", err)
 	}
 
-	// 2. 占位 uploaded_file（object_key 唯一保证幂等）。
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO uploaded_files (public_id, user_id, object_key, content_type, content_length, sha256, status, expires_at, uploaded_at)
-		 VALUES ($1, $2, 'aura-bootstrap-placeholder', 'image/png', 1024, $3, 'uploaded', now() + interval '100 years', now())
-		 ON CONFLICT (object_key) DO NOTHING`, newV7(), userID, strings.Repeat("a", 64)); err != nil {
-		log.Fatalf("uploaded file: %v", err)
-	}
-	var fileID int64
-	if err := tx.QueryRow(ctx, `SELECT id FROM uploaded_files WHERE object_key='aura-bootstrap-placeholder'`).Scan(&fileID); err != nil {
-		log.Fatalf("file id: %v", err)
+	// 2. 旧占位晶石不再作为 Web 目录展示。
+	if _, err := tx.Exec(ctx, `UPDATE stones SET active=false WHERE sku='aura-bootstrap-stone'`); err != nil {
+		log.Fatalf("deactivate legacy stone: %v", err)
 	}
 
-	// 3. active stone（sku 唯一保证幂等）。
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO stones (public_id, sku, name, active, inventory_mode, image_file_id)
-		 VALUES ($1, 'aura-bootstrap-stone', 'Placeholder Stone', true, 'finite', $2)
-		 ON CONFLICT (sku) DO NOTHING`, newV7(), fileID); err != nil {
-		log.Fatalf("stone: %v", err)
+	// 3. Web 页面使用的六个 SKU；每个条目均通过唯一 object_key 幂等创建。
+	catalog := []struct {
+		sku   string
+		name  string
+		price int64
+	}{
+		{sku: "aqua", name: "Amazonite", price: 1200},
+		{sku: "clear", name: "Clear Quartz", price: 1000},
+		{sku: "citrine", name: "Citrine", price: 1400},
+		{sku: "rose", name: "Rose Quartz", price: 1100},
+		{sku: "smoky", name: "Smoky Quartz", price: 1300},
+		{sku: "amethyst", name: "Amethyst", price: 1300},
 	}
-	var stoneID int64
-	if err := tx.QueryRow(ctx, `SELECT id FROM stones WHERE sku='aura-bootstrap-stone'`).Scan(&stoneID); err != nil {
-		log.Fatalf("stone id: %v", err)
-	}
-
-	// 4. 有效价格（one_open_stone_price_per_currency 部分唯一）。
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO stone_prices (stone_id, currency, unit_price_cents, active_from)
-		 SELECT $1, 'USD', 2500, now()
-		 WHERE NOT EXISTS (SELECT 1 FROM stone_prices WHERE stone_id=$1 AND currency='USD' AND active_to IS NULL)`,
-		stoneID); err != nil {
-		log.Fatalf("price: %v", err)
-	}
-
-	// 5. 库存（stone_id 主键保证幂等）。
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO inventory (stone_id, on_hand) VALUES ($1, 100) ON CONFLICT (stone_id) DO NOTHING`,
-		stoneID); err != nil {
-		log.Fatalf("inventory: %v", err)
+	for _, item := range catalog {
+		objectKey := "aura-bootstrap-" + item.sku
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO uploaded_files (public_id, user_id, object_key, content_type, content_length, sha256, status, expires_at, uploaded_at)
+			 VALUES ($1, $2, $3, 'image/png', 1024, $4, 'uploaded', now() + interval '100 years', now())
+			 ON CONFLICT (object_key) DO NOTHING`, newV7(), userID, objectKey, strings.Repeat("a", 63)+string(item.sku[0])); err != nil {
+			log.Fatalf("uploaded file %s: %v", item.sku, err)
+		}
+		var fileID, stoneID int64
+		if err := tx.QueryRow(ctx, `SELECT id FROM uploaded_files WHERE object_key=$1`, objectKey).Scan(&fileID); err != nil {
+			log.Fatalf("file id %s: %v", item.sku, err)
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO stones (public_id, sku, name, active, inventory_mode, image_file_id)
+			 VALUES ($1, $2, $3, true, 'finite', $4)
+			 ON CONFLICT (sku) DO UPDATE SET active=true, name=EXCLUDED.name, image_file_id=EXCLUDED.image_file_id`,
+			newV7(), item.sku, item.name, fileID); err != nil {
+			log.Fatalf("stone %s: %v", item.sku, err)
+		}
+		if err := tx.QueryRow(ctx, `SELECT id FROM stones WHERE sku=$1`, item.sku).Scan(&stoneID); err != nil {
+			log.Fatalf("stone id %s: %v", item.sku, err)
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO stone_prices (stone_id, currency, unit_price_cents, active_from)
+			 SELECT $1, 'USD', $2, now()
+			 WHERE NOT EXISTS (SELECT 1 FROM stone_prices WHERE stone_id=$1 AND currency='USD' AND active_to IS NULL)`,
+			stoneID, item.price); err != nil {
+			log.Fatalf("price %s: %v", item.sku, err)
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO inventory (stone_id, on_hand) VALUES ($1, 100) ON CONFLICT (stone_id) DO NOTHING`,
+			stoneID); err != nil {
+			log.Fatalf("inventory %s: %v", item.sku, err)
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {

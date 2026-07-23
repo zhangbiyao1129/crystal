@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,6 +32,18 @@ type DesignInput struct {
 	Items      []DesignItem `json:"items"`
 }
 
+type WebDesignItem struct {
+	StoneID   string `json:"stone_id"`
+	Position  int16  `json:"position"`
+	BeadCount int    `json:"bead_count"`
+}
+
+type WebDesignInput struct {
+	BeadSizeMM float64         `json:"bead_size_mm"`
+	WristCM    float64         `json:"wrist_cm"`
+	Items      []WebDesignItem `json:"items"`
+}
+
 type Design struct {
 	PublicID   uuid.UUID    `json:"id"`
 	OwnerID    int64        `json:"-"`
@@ -44,6 +58,10 @@ type Repository interface {
 	List(context.Context, int64, *uuid.UUID, int) ([]Design, error)
 	Get(context.Context, int64, uuid.UUID) (Design, error)
 	Update(context.Context, int64, uuid.UUID, DesignInput) (Design, error)
+}
+
+type stoneReferenceResolver interface {
+	ResolveStoneReference(context.Context, string) (uuid.UUID, error)
 }
 
 type Service struct {
@@ -67,6 +85,53 @@ func (s *Service) Create(ctx context.Context, ownerID int64, input DesignInput) 
 		return Design{}, err
 	}
 	return s.repository.Create(ctx, ownerID, input)
+}
+
+func (s *Service) NormalizeWebInput(ctx context.Context, input WebDesignInput) (DesignInput, error) {
+	result := DesignInput{BeadSizeMM: input.BeadSizeMM, WristCM: input.WristCM, Items: make([]DesignItem, len(input.Items))}
+	zeroBasedPositions := false
+	missingBeadCounts := false
+	for _, item := range input.Items {
+		zeroBasedPositions = zeroBasedPositions || item.Position == 0
+		missingBeadCounts = missingBeadCounts || item.BeadCount == 0
+	}
+
+	resolver, canResolve := s.repository.(stoneReferenceResolver)
+	for index, item := range input.Items {
+		reference := strings.TrimSpace(item.StoneID)
+		stoneID, err := uuid.Parse(reference)
+		if err != nil || stoneID.Version() != 7 {
+			if !canResolve {
+				return DesignInput{}, fmt.Errorf("%w: unknown stone reference", ErrStoneUnavailable)
+			}
+			stoneID, err = resolver.ResolveStoneReference(ctx, reference)
+			if err != nil {
+				return DesignInput{}, err
+			}
+		}
+		position := item.Position
+		if zeroBasedPositions {
+			position++
+		}
+		result.Items[index] = DesignItem{StoneID: stoneID, Position: position, BeadCount: item.BeadCount}
+	}
+
+	if missingBeadCounts && len(result.Items) > 0 && input.BeadSizeMM > 0 {
+		total := int(math.Round(input.WristCM * 10 / input.BeadSizeMM))
+		if total < len(result.Items) {
+			total = len(result.Items)
+		}
+		for index := range result.Items {
+			result.Items[index].BeadCount = total / len(result.Items)
+			if index < total%len(result.Items) {
+				result.Items[index].BeadCount++
+			}
+		}
+	}
+	if err := Validate(result); err != nil {
+		return DesignInput{}, err
+	}
+	return result, nil
 }
 
 func (s *Service) List(ctx context.Context, ownerID int64, cursor *uuid.UUID) ([]Design, error) {
@@ -125,6 +190,15 @@ type SQLRepository struct {
 
 func NewSQLRepository(pool *pgxpool.Pool) *SQLRepository {
 	return &SQLRepository{pool: pool}
+}
+
+func (r *SQLRepository) ResolveStoneReference(ctx context.Context, reference string) (uuid.UUID, error) {
+	var stoneID uuid.UUID
+	err := r.pool.QueryRow(ctx, `SELECT public_id FROM stones WHERE sku=$1 AND active`, reference).Scan(&stoneID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrStoneUnavailable
+	}
+	return stoneID, err
 }
 
 func (r *SQLRepository) Create(ctx context.Context, ownerID int64, input DesignInput) (Design, error) {

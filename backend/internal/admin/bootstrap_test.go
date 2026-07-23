@@ -133,17 +133,20 @@ func TestBootstrapCatalog(t *testing.T) {
 	e := newBootstrapEnv(t)
 	e.runBootstrap("bootstrap-catalog")
 	e.runBootstrap("bootstrap-catalog") // 幂等
-	if got := e.queryScalar("SELECT count(*) FROM stones WHERE active"); got != "1" {
-		t.Fatalf("active stone count = %s, want 1 (idempotent)", got)
+	if got := e.queryScalar("SELECT count(*) FROM stones WHERE active"); got != "6" {
+		t.Fatalf("active stone count = %s, want 6 (idempotent)", got)
 	}
-	if got := e.queryScalar("SELECT count(*) FROM uploaded_files WHERE status='uploaded'"); got != "1" {
-		t.Fatalf("uploaded_files count = %s, want 1", got)
+	if got := e.queryScalar("SELECT string_agg(sku, ',' ORDER BY sku) FROM stones WHERE active"); got != "amethyst,aqua,citrine,clear,rose,smoky" {
+		t.Fatalf("active stone SKUs = %s, want Web catalog SKUs", got)
 	}
-	if got := e.queryScalar("SELECT count(*) FROM stone_prices WHERE active_to IS NULL"); got != "1" {
-		t.Fatalf("open stone price count = %s, want 1", got)
+	if got := e.queryScalar("SELECT count(*) FROM uploaded_files WHERE status='uploaded'"); got != "6" {
+		t.Fatalf("uploaded_files count = %s, want 6", got)
 	}
-	if got := e.queryScalar("SELECT count(*) FROM inventory"); got != "1" {
-		t.Fatalf("inventory rows = %s, want 1", got)
+	if got := e.queryScalar("SELECT count(*) FROM stone_prices WHERE active_to IS NULL"); got != "6" {
+		t.Fatalf("open stone price count = %s, want 6", got)
+	}
+	if got := e.queryScalar("SELECT count(*) FROM inventory"); got != "6" {
+		t.Fatalf("inventory rows = %s, want 6", got)
 	}
 }
 

@@ -39,9 +39,14 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErrorCode(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "idempotency key is required")
 		return
 	}
-	var input DesignInput
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+	var webInput WebDesignInput
+	if err := json.NewDecoder(r.Body).Decode(&webInput); err != nil {
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_DESIGN", "invalid design")
+		return
+	}
+	input, err := h.service.NormalizeWebInput(r.Context(), webInput)
+	if err != nil {
+		h.writeServiceError(w, r, err)
 		return
 	}
 	design, err := h.service.Create(r.Context(), user.ID, input)
@@ -115,9 +120,14 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid design id")
 		return
 	}
-	var input DesignInput
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+	var webInput WebDesignInput
+	if err := json.NewDecoder(r.Body).Decode(&webInput); err != nil {
 		httpx.WriteErrorCode(w, r, http.StatusBadRequest, "INVALID_DESIGN", "invalid design")
+		return
+	}
+	input, err := h.service.NormalizeWebInput(r.Context(), webInput)
+	if err != nil {
+		h.writeServiceError(w, r, err)
 		return
 	}
 	design, err := h.service.Update(r.Context(), user.ID, publicID, input)
