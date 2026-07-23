@@ -102,6 +102,12 @@ func (e *bootstrapEnv) queryScalar(sql string) string {
 	return strings.TrimSpace(string(out))
 }
 
+func (e *bootstrapEnv) execSQL(sql string) {
+	if out, err := run("docker", "exec", e.container, "psql", "-v", "ON_ERROR_STOP=1", "-U", "aura", "-d", "aura", "-c", sql); err != nil {
+		e.t.Fatalf("execute %q: %v: %s", sql, err, out)
+	}
+}
+
 func TestBootstrapAdmin(t *testing.T) {
 	e := newBootstrapEnv(t)
 	e.runBootstrap("bootstrap-admin")
@@ -132,6 +138,7 @@ func TestBootstrapShippingRate(t *testing.T) {
 func TestBootstrapCatalog(t *testing.T) {
 	e := newBootstrapEnv(t)
 	e.runBootstrap("bootstrap-catalog")
+	e.execSQL("UPDATE stone_prices SET unit_price_cents=999 WHERE active_to IS NULL AND stone_id=(SELECT id FROM stones WHERE sku='aqua')")
 	e.runBootstrap("bootstrap-catalog") // 幂等
 	if got := e.queryScalar("SELECT count(*) FROM stones WHERE active"); got != "6" {
 		t.Fatalf("active stone count = %s, want 6 (idempotent)", got)
@@ -144,6 +151,9 @@ func TestBootstrapCatalog(t *testing.T) {
 	}
 	if got := e.queryScalar("SELECT count(*) FROM stone_prices WHERE active_to IS NULL"); got != "6" {
 		t.Fatalf("open stone price count = %s, want 6", got)
+	}
+	if got := e.queryScalar("SELECT unit_price_cents FROM stone_prices WHERE active_to IS NULL AND stone_id=(SELECT id FROM stones WHERE sku='aqua')"); got != "1200" {
+		t.Fatalf("aqua price = %s, want canonical 1200", got)
 	}
 	if got := e.queryScalar("SELECT count(*) FROM inventory"); got != "6" {
 		t.Fatalf("inventory rows = %s, want 6", got)

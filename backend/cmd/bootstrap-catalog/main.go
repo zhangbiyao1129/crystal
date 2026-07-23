@@ -90,6 +90,12 @@ func main() {
 			log.Fatalf("stone id %s: %v", item.sku, err)
 		}
 		if _, err := tx.Exec(ctx,
+			`UPDATE stone_prices SET active_to=now()
+			 WHERE stone_id=$1 AND currency='USD' AND active_to IS NULL AND unit_price_cents<>$2`,
+			stoneID, item.price); err != nil {
+			log.Fatalf("close old price %s: %v", item.sku, err)
+		}
+		if _, err := tx.Exec(ctx,
 			`INSERT INTO stone_prices (stone_id, currency, unit_price_cents, active_from)
 			 SELECT $1, 'USD', $2, now()
 			 WHERE NOT EXISTS (SELECT 1 FROM stone_prices WHERE stone_id=$1 AND currency='USD' AND active_to IS NULL)`,

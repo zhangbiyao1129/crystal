@@ -82,5 +82,7 @@ export * from './User';
 export * from './UserList';
 export * from './VerifyNativeAcceptanceRequest';
 export * from './VerifyNativeAttestationRequest';
+export * from './WebCreateDesign';
+export * from './WebCreateDesignItemsInner';
 export * from './WebhookAccepted';
 export * from './WebhookAcceptedData';

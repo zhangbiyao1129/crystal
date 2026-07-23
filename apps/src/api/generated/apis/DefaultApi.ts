@@ -18,7 +18,6 @@ import type {
   AdjustInventoryRequest,
   ChangeUserRoleRequest,
   ConfirmPushDeliveryOnDeviceRequest,
-  CreateDesign,
   CreateNativeAcceptanceChallengeRequest,
   CreatePaymentIntentRequest,
   CreateRefundRequest,
@@ -64,6 +63,7 @@ import type {
   UploadInput,
   VerifyNativeAcceptanceRequest,
   VerifyNativeAttestationRequest,
+  WebCreateDesign,
   WebhookAccepted,
 } from '../models/index';
 import {
@@ -73,8 +73,6 @@ import {
     ChangeUserRoleRequestToJSON,
     ConfirmPushDeliveryOnDeviceRequestFromJSON,
     ConfirmPushDeliveryOnDeviceRequestToJSON,
-    CreateDesignFromJSON,
-    CreateDesignToJSON,
     CreateNativeAcceptanceChallengeRequestFromJSON,
     CreateNativeAcceptanceChallengeRequestToJSON,
     CreatePaymentIntentRequestFromJSON,
@@ -165,6 +163,8 @@ import {
     VerifyNativeAcceptanceRequestToJSON,
     VerifyNativeAttestationRequestFromJSON,
     VerifyNativeAttestationRequestToJSON,
+    WebCreateDesignFromJSON,
+    WebCreateDesignToJSON,
     WebhookAcceptedFromJSON,
     WebhookAcceptedToJSON,
 } from '../models/index';
@@ -200,7 +200,7 @@ export interface ConfirmPushDeliveryOnDeviceOperationRequest {
 
 export interface CreateDesignRequest {
     idempotencyKey: string;
-    createDesign: CreateDesign;
+    webCreateDesign: WebCreateDesign;
 }
 
 export interface CreateNativeAcceptanceChallengeOperationRequest {
@@ -372,7 +372,7 @@ export interface TransitionOrderStatusOperationRequest {
 export interface UpdateDesignRequest {
     id: string;
     idempotencyKey: string;
-    createDesign: CreateDesign;
+    webCreateDesign: WebCreateDesign;
 }
 
 export interface UpdateStoneRequest {
@@ -743,10 +743,10 @@ export class DefaultApi extends runtime.BaseAPI {
             );
         }
 
-        if (requestParameters['createDesign'] == null) {
+        if (requestParameters['webCreateDesign'] == null) {
             throw new runtime.RequiredError(
-                'createDesign',
-                'Required parameter "createDesign" was null or undefined when calling createDesign().'
+                'webCreateDesign',
+                'Required parameter "webCreateDesign" was null or undefined when calling createDesign().'
             );
         }
 
@@ -773,7 +773,7 @@ export class DefaultApi extends runtime.BaseAPI {
             method: 'POST',
             headers: headerParameters,
             query: queryParameters,
-            body: CreateDesignToJSON(requestParameters['createDesign']),
+            body: WebCreateDesignToJSON(requestParameters['webCreateDesign']),
         }, initOverrides);
 
         return new runtime.JSONApiResponse(response, (jsonValue) => InlineObject6FromJSON(jsonValue));
@@ -2520,10 +2520,10 @@ export class DefaultApi extends runtime.BaseAPI {
             );
         }
 
-        if (requestParameters['createDesign'] == null) {
+        if (requestParameters['webCreateDesign'] == null) {
             throw new runtime.RequiredError(
-                'createDesign',
-                'Required parameter "createDesign" was null or undefined when calling updateDesign().'
+                'webCreateDesign',
+                'Required parameter "webCreateDesign" was null or undefined when calling updateDesign().'
             );
         }
 
@@ -2550,7 +2550,7 @@ export class DefaultApi extends runtime.BaseAPI {
             method: 'PATCH',
             headers: headerParameters,
             query: queryParameters,
-            body: CreateDesignToJSON(requestParameters['createDesign']),
+            body: WebCreateDesignToJSON(requestParameters['webCreateDesign']),
         }, initOverrides);
 
         return new runtime.JSONApiResponse(response, (jsonValue) => InlineObject6FromJSON(jsonValue));

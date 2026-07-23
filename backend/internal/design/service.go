@@ -95,6 +95,18 @@ func (s *Service) NormalizeWebInput(ctx context.Context, input WebDesignInput) (
 		zeroBasedPositions = zeroBasedPositions || item.Position == 0
 		missingBeadCounts = missingBeadCounts || item.BeadCount == 0
 	}
+	for _, item := range input.Items {
+		if zeroBasedPositions && item.Position > 2 {
+			return DesignInput{}, fmt.Errorf("%w: mixed position bases", ErrInvalidDesign)
+		}
+	}
+	if missingBeadCounts {
+		for _, item := range input.Items {
+			if item.BeadCount != 0 {
+				return DesignInput{}, fmt.Errorf("%w: bead_count must be provided for every item or omitted for every item", ErrInvalidDesign)
+			}
+		}
+	}
 
 	resolver, canResolve := s.repository.(stoneReferenceResolver)
 	for index, item := range input.Items {

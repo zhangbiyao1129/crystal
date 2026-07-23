@@ -84,6 +84,8 @@ models/User.ts
 models/UserList.ts
 models/VerifyNativeAcceptanceRequest.ts
 models/VerifyNativeAttestationRequest.ts
+models/WebCreateDesign.ts
+models/WebCreateDesignItemsInner.ts
 models/WebhookAccepted.ts
 models/WebhookAcceptedData.ts
 models/index.ts

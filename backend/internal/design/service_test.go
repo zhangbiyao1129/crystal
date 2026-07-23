@@ -142,3 +142,39 @@ func TestNormalizeWebInputAcceptsShortStoneIDsAndZeroBasedPositions(t *testing.T
 		t.Fatalf("normalized bead count = %d, want 20", normalized.Items[0].BeadCount)
 	}
 }
+
+func TestNormalizeWebInputRejectsMixedBeadCounts(t *testing.T) {
+	stoneOne := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abc")
+	stoneTwo := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abd")
+	service := NewService(&webReferenceRepository{stoneIDs: map[string]uuid.UUID{"aqua": stoneOne, "clear": stoneTwo}})
+
+	_, err := service.NormalizeWebInput(context.Background(), WebDesignInput{
+		BeadSizeMM: 8,
+		WristCM:    16,
+		Items: []WebDesignItem{
+			{StoneID: "aqua", Position: 0, BeadCount: 10},
+			{StoneID: "clear", Position: 1},
+		},
+	})
+	if !errors.Is(err, ErrInvalidDesign) {
+		t.Fatalf("mixed bead counts error = %v, want ErrInvalidDesign", err)
+	}
+}
+
+func TestNormalizeWebInputRejectsMixedPositionBases(t *testing.T) {
+	stoneOne := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abc")
+	stoneTwo := uuid.MustParse("0198f2a0-3b2c-7d4e-8f90-123456789abd")
+	service := NewService(&webReferenceRepository{stoneIDs: map[string]uuid.UUID{"aqua": stoneOne, "clear": stoneTwo}})
+
+	_, err := service.NormalizeWebInput(context.Background(), WebDesignInput{
+		BeadSizeMM: 8,
+		WristCM:    16,
+		Items: []WebDesignItem{
+			{StoneID: "aqua", Position: 0},
+			{StoneID: "clear", Position: 3},
+		},
+	})
+	if !errors.Is(err, ErrInvalidDesign) {
+		t.Fatalf("mixed position bases error = %v, want ErrInvalidDesign", err)
+	}
+}
