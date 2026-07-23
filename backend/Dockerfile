@@ -3,13 +3,14 @@ FROM golang:1.24.0-alpine3.21 AS build
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
 ARG NO_PROXY
+ARG GOPROXY=https://goproxy.cn,direct
 
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN set -eu; \
     attempt=1; \
     until HTTP_PROXY="${HTTP_PROXY}" HTTPS_PROXY="${HTTPS_PROXY}" NO_PROXY="${NO_PROXY}" \
-      GOPROXY=https://proxy.golang.org,direct go mod download; do \
+      GOPROXY="${GOPROXY}" go mod download; do \
       if [ "$attempt" -ge 3 ]; then exit 1; fi; \
       sleep "$attempt"; \
       attempt=$((attempt + 1)); \
