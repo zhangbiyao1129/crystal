@@ -102,7 +102,7 @@ export default function Home() {
   const [currency, setCurrency] = useState<Currency>("USD");
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [stones, setStones] = useState<Stone[]>(catalogStones);
+  const stones: Stone[] = catalogStones;
   const [selected, setSelected] = useState<StoneId[]>(["aqua", "clear", "citrine"]);
   const [diameter, setDiameter] = useState(8);
   const [wrist, setWrist] = useState(16);
@@ -115,7 +115,7 @@ export default function Home() {
 
   const selectedStones = useMemo(
     () => selected.map((id) => stones.find((stone) => stone.id === id)).filter((stone): stone is Stone => Boolean(stone)),
-    [selected],
+    [selected, stones],
   );
 
   const price = useMemo(
@@ -132,6 +132,7 @@ export default function Home() {
   useEffect(() => {
     try {
       const savedLanguage = window.localStorage.getItem("aura-language");
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate the persisted client preference after mount.
       if (savedLanguage === "EN" || savedLanguage === "ZH") setLanguage(savedLanguage);
     } catch {
       // Language switching still works when storage is unavailable.
@@ -153,25 +154,11 @@ export default function Home() {
   }, [language, languageReady]);
 
   useEffect(() => {
-    let mounted = true;
-
-    fetch("/api/stones", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((payload: { items?: Stone[] } | null) => {
-        if (mounted && payload?.items?.length) setStones(payload.items);
-      })
-      .catch(() => undefined);
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
     try {
       const savedBag = window.localStorage.getItem("aura-bag");
       if (savedBag) {
         const parsedBag: unknown = JSON.parse(savedBag);
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate the persisted client bag after mount.
         if (Array.isArray(parsedBag)) setBag(parsedBag as BagItem[]);
       }
     } catch {
@@ -203,7 +190,7 @@ export default function Home() {
     });
   };
 
-  const useCommunityDesign = (ids: string[]) => {
+  const loadCommunityDesign = (ids: string[]) => {
     setSelected(ids as StoneId[]);
     document.querySelector("#studio")?.scrollIntoView({ behavior: "smooth", block: "start" });
     setToast(copy(language, "Design loaded into your studio.", "灵感已载入设计器。"));
@@ -451,7 +438,7 @@ export default function Home() {
                 })}
               </div>
               <div className="community-copy"><span>{copy(language, "Designed by", "设计来自")} {design.by}</span><h3>{design.name}</h3><p>{design.likes} {copy(language, "appreciations", "次喜欢")}</p></div>
-              <button className="quiet-button" type="button" onClick={() => useCommunityDesign(design.stones)}>{copy(language, "Make it mine", "复刻灵感")}</button>
+              <button className="quiet-button" type="button" onClick={() => loadCommunityDesign(design.stones)}>{copy(language, "Make it mine", "复刻灵感")}</button>
             </article>
           ))}
         </div>
