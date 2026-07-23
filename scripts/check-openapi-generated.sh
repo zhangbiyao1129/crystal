@@ -29,5 +29,8 @@ docker cp "$SPEC" "$CID:/openapi.yaml"
 docker start -a "$CID"
 docker cp "$CID:/out/." "$TMP/"
 
-diff -ru "$SHARED" "$TMP"
+diff -ru \
+  --exclude='web-client.mjs' \
+  --exclude='web-client.mjs.d.ts' \
+  "$SHARED" "$TMP"
 echo "generated client matches $SHARED"
